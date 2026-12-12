@@ -13,6 +13,8 @@ class GLESThread extends Thread
 
   // Once the thread is started, all accesses to the following member
   // variables are protected by the sGLThreadManager monitor
+  private boolean                        mPaused;
+  private boolean                        mPauseAcknowledged;
   private boolean                        mShouldExit;
   private boolean                        mExited;
   private boolean                        mHasSurface;
@@ -151,6 +153,11 @@ class GLESThread extends Thread
               wantRenderNotification = false;
               doRenderNotification = false;
               mRenderComplete = true;
+              sGLThreadManager.notifyAll();
+            }
+
+            if (mPaused != mPauseAcknowledged) {
+              mPauseAcknowledged = mPaused;
               sGLThreadManager.notifyAll();
             }
 
@@ -293,8 +300,10 @@ class GLESThread extends Thread
           doRenderNotification = true;
       }
 
-    } catch(Exception e)
-    {
+    } catch (RuntimeException e) {
+      android.util.Log.e("GLESThread", "Renderer failed", e);
+      throw e;
+    } finally {
       synchronized (sGLThreadManager)
       {
         stopEglSurfaceLocked();
@@ -310,7 +319,16 @@ class GLESThread extends Thread
 
   private boolean readyToDraw()
   {
-    return mHasSurface && (!mSurfaceIsBad) && (mWidth > 0) && (mHeight > 0);
+    return !mPaused && mHasSurface && (!mSurfaceIsBad) && (mWidth > 0) && (mHeight > 0);
+  }
+
+  void setPaused(boolean paused) {
+    synchronized (sGLThreadManager) {
+      mPaused = paused;
+      sGLThreadManager.notifyAll();
+      while (paused && !mPauseAcknowledged && !mExited)
+        sleep();
+    }
   }
 
   void surfaceCreated()
@@ -394,7 +412,6 @@ class GLESThread extends Thread
   {
     try
     {
-      Thread.sleep(5);
       sGLThreadManager.wait();
     } catch (InterruptedException e)
     {

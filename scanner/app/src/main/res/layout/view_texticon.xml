@@ -1,25 +1,22 @@
-<?xml version="1.0" encoding="utf-8"?>
-<RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:paddingBottom="20dp"
-    android:paddingTop="20dp">
+    android:gravity="center_vertical"
+    android:padding="14dp"
+    android:background="@drawable/scan_overlay"
+    android:foreground="?android:attr/selectableItemBackground">
 
     <ImageView
         android:id="@+id/icon"
-        android:layout_width="match_parent"
-        android:layout_height="100dp"
-        android:src="@drawable/ic_launcher"/>
+        android:layout_width="36dp"
+        android:layout_height="36dp"
+        android:tint="@color/accent" />
 
     <TextView
         android:id="@+id/name"
-        android:layout_width="wrap_content"
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_below="@id/icon"
-        android:layout_centerHorizontal="true"
-        android:gravity="center_horizontal"
-        android:text="@string/app_name"
+        android:layout_marginStart="16dp"
         android:textSize="16sp"
-        android:ellipsize="end"
-        android:maxLines="2"/>
-</RelativeLayout>
+        android:textColor="@color/ink" />
+</LinearLayout>

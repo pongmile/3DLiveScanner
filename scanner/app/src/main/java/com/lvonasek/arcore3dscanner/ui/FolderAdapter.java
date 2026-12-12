@@ -1,6 +1,5 @@
 package com.lvonasek.arcore3dscanner.ui;
 
-import android.content.Context;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -55,8 +54,9 @@ class FolderAdapter extends BaseAdapter
   @Override
   public View getView(final int index, View view, ViewGroup viewGroup)
   {
-    LayoutInflater inflater = (LayoutInflater) mContext.getSystemService(Context.LAYOUT_INFLATER_SERVICE);
-    view = inflater.inflate(R.layout.view_folder, null, true);
+    if (view == null) {
+      view = LayoutInflater.from(mContext).inflate(R.layout.view_folder, viewGroup, false);
+    }
     String key = (String)getItem(index);
     TextView name = view.findViewById(R.id.name);
     name.setText(key);

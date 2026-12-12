@@ -1,6 +1,7 @@
 #ifndef APP_H
 #define APP_H
 
+#include <atomic>
 #include <jni.h>
 #include <string>
 
@@ -21,7 +22,8 @@ namespace oc {
                                   double dmax, int noise, bool holesFilling, bool poseCorrection,
                                   bool distortion, bool offset, bool flashlight, int mode,
                                   bool clearing, std::string dataset);
-        void OnSurfaceChanged(int width, int height, bool fullhd);
+        int GetARStatus() const { return ar_status; }
+        void OnSurfaceChanged(int width, int height, bool fullhd, int rotation);
         bool OnDrawFrame(bool facemode, float compassYaw, int viewmode, bool anchors, bool grid, bool smooth);
         bool OnDrawScan(glm::vec3 pos, bool zoomable);
         void OnToggleButtonClicked(bool t3dr_is_running);
@@ -29,6 +31,7 @@ namespace oc {
         void OnUndoButtonClicked(bool fromUser, bool texturize);
         void OnUndoPreviewUpdate(int frames);
         void OnPause();
+        void OnDestroy();
 
         void Extract(std::string path, int mode);
         bool Load(std::string filename);
@@ -65,6 +68,7 @@ namespace oc {
 
         //objects
         ARCoreService* ar;
+        std::atomic<int> ar_status{0};
         Reconstruction reconstruction;
         Effector editor;
         Selector selector;

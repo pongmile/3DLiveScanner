@@ -15,7 +15,6 @@ import android.preference.PreferenceManager;
 import android.text.Html;
 import android.util.Log;
 import android.view.LayoutInflater;
-import android.view.MotionEvent;
 import android.view.View;
 import android.widget.Button;
 import android.widget.CheckBox;
@@ -53,13 +52,19 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
   private View mPosition;
   private View mRename;
   private View mShare;
-  private static boolean allowedToAskForPermissions = true;
+  private boolean installRequested;
+  private boolean importing;
+  private boolean exporting;
+  private boolean resumed;
+  private static boolean first = true;
+  private final Runnable pollService = this::refreshState;
 
   @Override
   protected void onCreate(Bundle savedInstanceState)
   {
     super.onCreate(savedInstanceState);
     setContentView(R.layout.activity_files);
+    registerBackHandler();
 
     boolean showPro = Compatibility.isPlayStoreSupported(this) && !isProVersion(this);
     findViewById(R.id.settings).setOnClickListener(this);
@@ -96,10 +101,10 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
   }
 
   @Override
-  public void onBackPressed()
+  protected void handleBack()
   {
     if (mProgress.getVisibility() == View.VISIBLE) {
-      System.exit(0);
+      moveTaskToBack(true);
     } else if (mAdapter.hasParent()) {
       mAdapter.toParent();
     } else if (mAdapter.getSelected() != null) {
@@ -123,6 +128,29 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
   protected void onResume()
   {
     super.onResume();
+    resumed = true;
+    if (installRequested) {
+      prepareScan();
+      return;
+    }
+    refreshState();
+  }
+
+  @Override
+  protected void onPause() {
+    resumed = false;
+    mText.removeCallbacks(pollService);
+    super.onPause();
+  }
+
+  @Override
+  protected void onNewIntent(Intent intent) {
+    super.onNewIntent(intent);
+    setIntent(intent);
+  }
+
+  private void refreshState() {
+    if (importing || exporting || !resumed) return;
     mAdd.setVisibility(View.VISIBLE);
     mCancel.setVisibility(View.GONE);
     mProgress.setVisibility(View.GONE);
@@ -130,27 +158,10 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
     int service = Service.getRunning(this);
     if (service > Service.SERVICE_NOT_RUNNING) {
       mAdd.setVisibility(View.GONE);
-      mCancel.setVisibility(View.VISIBLE);
       mList.setVisibility(View.GONE);
       mText.setVisibility(View.VISIBLE);
-      mText.setText("");
-      new Thread(() -> {
-        while(true) {
-          try
-          {
-            Thread.sleep(1000);
-          } catch (Exception e)
-          {
-            e.printStackTrace();
-          }
-          FileManager.this.runOnUiThread(() -> {
-            if (Service.getMessage() == null)
-              mText.setText(getString(R.string.failed));
-            else
-              mText.setText(getString(R.string.working) + "\n\n" + Service.getMessage());
-          });
-        }
-      }).start();
+      mText.setText(getString(R.string.working) + "\n\n" + Service.getMessage());
+      mText.postDelayed(pollService, 1000);
     } else if (Service.getRunning(this) < Service.SERVICE_NOT_RUNNING)
     {
       service = Math.abs(Service.getRunning(this));
@@ -171,19 +182,18 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
       } else if (service == Service.SERVICE_SKETCHFAB) {
         Intent intent = new Intent(Intent.ACTION_VIEW);
         intent.setData(Uri.parse(Service.getLink(this)));
+        Service.reset(this);
         startActivity(intent);
-        Service.forceState(this, null, Service.SERVICE_NOT_RUNNING);
       }
     } else
-      setupPermissions();
+      openLibrary();
   }
 
   public void refreshUI()
   {
     String link = "https://lvonasek.github.io/policy-3dls.html";
-    String info = getString(R.string.info).replaceAll("\n", "<br>");
+    String info = getString(R.string.info).split("\n\n", 2)[0] + "<br><br>" + getString(R.string.scan_storage);
     info = info.replaceAll("#BEGIN#", "<a href=" + link + ">").replaceAll("#END#", "</a>");
-    info = info.replaceAll("\"Models\"", "\"Documents\\\\3D Live Scanner\"");
 
     AlertDialog d;
     String policyKey = "KEY_POLICY_ACCEPTED";
@@ -207,7 +217,8 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
       mText.setText(Html.fromHtml(info, Html.FROM_HTML_MODE_LEGACY));
       mText.setOnClickListener(v -> openURL(FileManager.this, link));
       return;
-    } else if (Initializator.isFirst() && Compatibility.isPlayStoreSupported(this)) {
+    } else if (first && Compatibility.isPlayStoreSupported(this)) {
+      first = false;
       LayoutInflater inflater = (LayoutInflater)getSystemService(Context.LAYOUT_INFLATER_SERVICE);
       View view = inflater.inflate(R.layout.dialog_start, null);
 
@@ -221,27 +232,26 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
       d = dialog.create();
       d.getWindow().setBackgroundDrawable(getDrawable(R.drawable.background_dialog));
       d.show();
+      d.findViewById(R.id.button_ok).setVisibility(View.VISIBLE);
+      d.findViewById(R.id.button_ok).setOnClickListener(v -> d.dismiss());
 
-      if (!Compatibility.isGoogleDepthSupported(this) && !Compatibility.hasToFSensor(this)) {
+      if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+          && !Compatibility.isGoogleDepthSupported(this) && !Compatibility.hasToFSensor(this)) {
         d.findViewById(R.id.lowend_device).setVisibility(View.VISIBLE);
       }
     }
 
     long time = System.currentTimeMillis();
-    boolean migrate = hasFilesToMigrate(this);
-    if (migrate) {
-      Log.d(TAG, "Some files has to be migrated");
-    }
     mCancel.setVisibility(View.GONE);
     mCheckbox.setVisibility(View.GONE);
     mList.setVisibility(View.VISIBLE);
     mText.setOnClickListener(null);
-    mText.setText(migrate ? R.string.migrating_data : R.string.wait);
+    mText.setText(R.string.wait);
     mText.setVisibility(mAdapter.isEmpty() ? View.VISIBLE : View.GONE);
     new Thread(() -> {
 
       //update file structure
-      Exporter.makeStructure(getPath(migrate));
+      Exporter.makeStructure(getPath(false));
 
       //get list of files
       runOnUiThread(() -> {
@@ -262,87 +272,82 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
     }).start();
   }
 
-  protected void setupPermissions() {
-    String[] permissions = {
-            Manifest.permission.CAMERA,
-            Manifest.permission.INTERNET
-    };
-
-    boolean ok = true;
-    for (String s : permissions)
-      if (checkSelfPermission(s) != PackageManager.PERMISSION_GRANTED)
-        ok = false;
-
-    if (!allowedToAskForPermissions && !ok) {
-      mAdd.setVisibility(View.GONE);
-      mCancel.setVisibility(View.VISIBLE);
-      mList.setVisibility(View.GONE);
-      mCancel.setText(android.R.string.ok);
-      mCancel.setOnClickListener(view -> {
-        allowedToAskForPermissions = true;
-        setupPermissions();
-      });
-      mText.setText(R.string.permissions_required);
+  private void openLibrary() {
+    Uri uri = getIntent().getData();
+    if (uri == null) {
+      refreshUI();
       return;
-    } else {
-      mAdd.setVisibility(View.VISIBLE);
-      mList.setVisibility(View.VISIBLE);
-      mCancel.setText(android.R.string.cancel);
-      mCancel.setOnClickListener(this);
-      mCancel.setVisibility(View.GONE);
-      allowedToAskForPermissions = false;
     }
+    getIntent().setData(null);
+    importing = true;
+    showProgress();
+    new Thread(() -> {
+      File folder = new File(getPath(false), "Import_" + System.currentTimeMillis() + ".obj");
+      boolean imported = false;
+      if (folder.mkdir()) {
+        try (java.io.InputStream input = getContentResolver().openInputStream(uri)) {
+          imported = input != null && IO.unzip(folder.getAbsolutePath() + "/", input)
+              && getModel(folder).isFile();
+        } catch (Exception e) {
+          Log.e(TAG, "Import failed", e);
+        }
+        if (!imported) deleteRecursive(folder);
+      }
+      boolean success = imported;
+      runOnUiThread(() -> {
+        importing = false;
+        if (!resumed) return;
+        if (success) {
+          startActivity(new Intent(this, Main.class).putExtra(FILE_KEY, folder.getAbsolutePath()));
+        } else {
+          Toast.makeText(this, R.string.scan_failed, Toast.LENGTH_LONG).show();
+          refreshUI();
+        }
+      });
+    }, "scan-import").start();
+  }
 
+  private void prepareScan() {
+    if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+      onPermissionSuccess = this::prepareScan;
+      onPermissionFail = () -> {
+        AlertDialog.Builder dialog = new AlertDialog.Builder(this)
+            .setMessage(R.string.scan_camera_required)
+            .setNegativeButton(android.R.string.cancel, null);
+        if (!shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)) {
+          dialog.setPositiveButton(android.R.string.ok, (d, which) ->
+              startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                  Uri.fromParts("package", getPackageName(), null))));
+        }
+        dialog.show();
+      };
+      askForPermissions(new String[]{Manifest.permission.CAMERA});
+      return;
+    }
     try {
-      boolean arcore = Compatibility.isPlayStoreSupported(this);
-      boolean arengine = Compatibility.shouldUseHuawei(this);
-      if ((!arengine || arcore) && Compatibility.isARSupported(this))
-        if (ArCoreApk.getInstance().requestInstall(this, true) != ArCoreApk.InstallStatus.INSTALLED)
-          return;
+      if (!Compatibility.shouldUseHuawei(this) &&
+          ArCoreApk.getInstance().requestInstall(this, !installRequested) == ArCoreApk.InstallStatus.INSTALL_REQUESTED) {
+        installRequested = true;
+        return;
+      }
+      installRequested = false;
+      if (!Compatibility.isARSupported(this)) {
+        Toast.makeText(this, R.string.scan_unavailable, Toast.LENGTH_LONG).show();
+        return;
+      }
     } catch (Exception e) {
-      e.printStackTrace();
+      installRequested = false;
+      Log.e(TAG, "AR service unavailable", e);
+      Toast.makeText(this, R.string.scan_unavailable, Toast.LENGTH_LONG).show();
+      return;
     }
-
-    long timestamp = System.currentTimeMillis();
-    onPermissionFail = () -> {
-      if (System.currentTimeMillis() - timestamp < 100) {
-        Intent intent = new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
-        Uri uri = Uri.fromParts("package", getPackageName(), null);
-        intent.setData(uri);
-        startActivity(intent);
-      }
-    };
-    onPermissionSuccess = () -> {
-      if (Initializator.hasFileIntent()) {
-        showProgress();
-
-        new Thread(() -> {
-
-          int index = 0;
-          File path;
-          do {
-            index++;
-            path = new File(getPath(false), "Import_" + index + ".obj");
-          } while (path.exists());
-          path.mkdirs();
-
-          boolean success = IO.unzip(path.getAbsolutePath() + "/", Initializator.getFile(FileManager.this));
-          File finalPath = path;
-          runOnUiThread(() -> {
-            if (success) {
-              Intent intent = new Intent(FileManager.this, Main.class);
-              intent.putExtra(AbstractActivity.FILE_KEY, finalPath.getAbsolutePath());
-              startActivity(intent);
-            } else {
-              refreshUI();
-            }
-          });
-        }).start();
-      } else {
-        refreshUI();
-      }
-    };
-    askForPermissions(permissions);
+    if (PreferenceManager.getDefaultSharedPreferences(this).getBoolean(getString(R.string.pref_gps), false)
+        && checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+      onPermissionSuccess = onPermissionFail = this::startScanning;
+      askForPermissions(new String[]{Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION});
+    } else {
+      startScanning();
+    }
   }
 
   public void showProgress()
@@ -368,20 +373,7 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
     } else if (id == R.id.share) {
       mAdapter.shareModel();
     } else if (id == R.id.add_button) {
-      SharedPreferences pref = PreferenceManager.getDefaultSharedPreferences(this);
-      if (pref.getBoolean(getString(R.string.pref_gps), false)) {
-        String[] permissions = {
-                Manifest.permission.ACCESS_COARSE_LOCATION,
-                Manifest.permission.ACCESS_FINE_LOCATION
-        };
-        onPermissionSuccess = this::startScanning;
-        askForPermissions(permissions);
-      } else {
-        startScanning();
-      }
-    } else if (id == R.id.service_cancel) {
-      Service.reset(this);
-      System.exit(0);
+      prepareScan();
     } else if (id == R.id.settings) {
       startActivity(new Intent(this, Settings.class));
     }
@@ -398,7 +390,7 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
 
     ArrayList<Drawable> icons = new ArrayList<>();
     ArrayList<String> values = new ArrayList<>();
-    if (Compatibility.isARSupported(this)) {
+    {
       icons.add(getDrawable(R.drawable.ic_type_face));
       values.add(getString(R.string.mode_face));
       icons.add(getDrawable(R.drawable.ic_type_scan));
@@ -413,7 +405,6 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
     ArrayAdapterWithIcons adapter = new ArrayAdapterWithIcons(this, values, icons);
     GridView list = dialog.findViewById(R.id.list);
     list.setAdapter(adapter);
-    list.setOnTouchListener((v, event) -> event.getAction() == MotionEvent.ACTION_MOVE);
     list.setOnItemClickListener((adapterView, view, index, l) -> {
       dialog.dismiss();
       showProgress();
@@ -440,27 +431,34 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
   {
     mCancel.setVisibility(View.GONE);
     showProgress();
-    Date date = new Date() ;
-    SimpleDateFormat dateFormat = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US);
-    final String filename = dateFormat.format(date);
-    String text = getString(R.string.data_saved) + " " + filename;
-    Toast.makeText(this, text, Toast.LENGTH_LONG).show();
-
+    exporting = true;
+    String filename = new SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(new Date());
     new Thread(() -> {
-      File file = new File(Service.getLink(FileManager.this));
-      File file2save = Exporter.export(file, filename);
-
-      //remove temp dir
-      if (!isPostProcessLaterOn(FileManager.this))
-        deleteRecursive(new File(file.getParent()));
-
-      //finish
-      Service.reset(FileManager.this);
-      Intent intent = new Intent(FileManager.this, Main.class);
-      intent.putExtra(FILE_KEY, file2save.getAbsolutePath());
-      showProgress();
-      startActivity(intent);
-    }).start();
+      File file = new File(Service.getLink(this));
+      File saved = null;
+      try {
+        if (file.isFile() && file.length() > 0)
+          saved = Exporter.export(file, filename);
+      } catch (RuntimeException e) {
+        Log.e(TAG, "Export failed", e);
+      }
+      boolean success = saved != null && saved.isFile() && saved.length() > 0;
+      if (success && getTempPath().equals(file.getParentFile()))
+        deleteRecursive(getTempPath());
+      Service.reset(this);
+      File result = saved;
+      runOnUiThread(() -> {
+        exporting = false;
+        if (!resumed) return;
+        if (success) {
+          Toast.makeText(this, getString(R.string.data_saved) + " " + filename, Toast.LENGTH_LONG).show();
+          startActivity(new Intent(this, Main.class).putExtra(FILE_KEY, result.getAbsolutePath()));
+        } else {
+          Toast.makeText(this, R.string.scan_failed, Toast.LENGTH_LONG).show();
+          refreshUI();
+        }
+      });
+    }, "scan-export").start();
   }
 
   public void setColumns(int count) {

@@ -17,7 +17,7 @@ namespace oc {
         bool valid;
     };
 
-    struct Comparator : public std::binary_function<Component, Component, bool>
+    struct Comparator
     {
         bool operator()(const Component& a, const Component& b) const
         {
@@ -36,6 +36,7 @@ namespace oc {
     public:
         Retango();
         ~Retango();
+        void ClearEstimates() { estimated.clear(); }
         void ADD(std::vector<Component> components, glm::mat4 pose, bool extraEstimators = true);
         void ADD(std::vector<glm::vec4>& p, glm::mat4 pose, Image* img);
         std::string DBG();

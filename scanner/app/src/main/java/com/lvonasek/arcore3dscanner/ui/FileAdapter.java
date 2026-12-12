@@ -2,16 +2,16 @@ package com.lvonasek.arcore3dscanner.ui;
 
 import android.app.AlertDialog;
 import android.app.Dialog;
-import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
-import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
+import android.media.ThumbnailUtils;
 import android.net.Uri;
-import android.os.Build;
 import android.preference.PreferenceManager;
+import android.util.Log;
+import android.util.LruCache;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.View;
@@ -23,9 +23,8 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.core.content.FileProvider;
+
 import com.lvonasek.arcore3dscanner.BuildConfig;
-
-
 import com.lvonasek.arcore3dscanner.R;
 import com.lvonasek.arcore3dscanner.main.Exporter;
 import com.lvonasek.arcore3dscanner.main.Main;
@@ -38,9 +37,11 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.Locale;
 import java.util.Scanner;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 class FileAdapter extends BaseAdapter
 {
@@ -50,7 +51,8 @@ class FileAdapter extends BaseAdapter
   private GestureDetector mGesture;
   private float mColumns;
 
-  private final HashMap<String, Drawable> mIcons = new HashMap<>();
+  private static final ExecutorService THUMBNAILS = Executors.newSingleThreadExecutor();
+  private final LruCache<File, Bitmap> mIcons = new LruCache<>(32);
   private final ArrayList<String> mItems = new ArrayList<>();
 
   FileAdapter(FileManager context, int columns)
@@ -119,8 +121,9 @@ class FileAdapter extends BaseAdapter
   @Override
   public View getView(final int index, View view, ViewGroup viewGroup)
   {
-    LayoutInflater inflater = (LayoutInflater) mContext.getSystemService(Context.LAYOUT_INFLATER_SERVICE);
-    view = inflater.inflate(R.layout.view_item, null, true);
+    if (view == null) {
+      view = LayoutInflater.from(mContext).inflate(R.layout.view_item, viewGroup, false);
+    }
     if (getCount() <= index) {
       return view;
     }
@@ -146,22 +149,18 @@ class FileAdapter extends BaseAdapter
         break;
       }
     }
-    synchronized (mIcons) {
-      if (mIcons.containsKey(key)) {
-        icon.setImageDrawable(mIcons.get(key));
-      }
-    }
-    loadIcon(key, icon);
+    loadIcon(new File(getPath(), key), icon);
 
     //set extension
     View extension = view.findViewById(R.id.extension);
-    extension.setVisibility(key.endsWith(Exporter.EXT_DATASET) ? View.VISIBLE : view.GONE);
+    extension.setVisibility(key.endsWith(Exporter.EXT_DATASET) ? View.VISIBLE : View.GONE);
 
     //set selection
     View selection = view.findViewById(R.id.selection);
-    if (mSelected.contains(index)) {
-      selection.setVisibility(View.VISIBLE);
-    }
+    boolean selected = mSelected.contains(index);
+    selection.setVisibility(selected ? View.VISIBLE : View.GONE);
+    view.setSelected(selected);
+    view.setContentDescription(key);
 
     //set open action
     boolean finalHasExtension = hasExtension;
@@ -206,70 +205,84 @@ class FileAdapter extends BaseAdapter
     mContext.refreshUI();
   }
 
-  private void loadIcon(String name, ImageView view) {
-    new Thread(() -> {
+  private void loadIcon(File folder, ImageView view) {
+    Future<?> previous = (Future<?>) view.getTag();
+    if (previous != null) {
+      previous.cancel(false);
+      view.setTag(null);
+    }
+    view.setTag(R.id.icon, folder);
+    if (!folder.getName().endsWith(Exporter.EXT_DATASET) && !folder.getName().endsWith(Exporter.EXT_OBJ)) {
+      return;
+    }
+    Bitmap cached = mIcons.get(folder);
+    if (cached != null) {
+      view.setImageBitmap(cached);
+      return;
+    }
+
+    view.setTag(THUMBNAILS.submit(() -> {
       try {
-        File thumbFile = null;
-        if (name.endsWith(Exporter.EXT_DATASET)) {
-          thumbFile = new File(getPath(), name + "/thumbnail.jpg");
-          if (!thumbFile.exists()) {
-            File file = new File(getPath(), name + "/00000000.jpg");
-            if (file.exists()) {
-              Bitmap originalBitmap = BitmapFactory.decodeFile(file.getAbsolutePath());;
-              Bitmap resizedBitmap = Bitmap.createScaledBitmap(originalBitmap, 180, 320, false);
-              try (FileOutputStream out = new FileOutputStream(thumbFile.getAbsolutePath())) {
-                resizedBitmap.compress(Bitmap.CompressFormat.JPEG, 75, out);
-              } catch (Exception e) {
-                e.printStackTrace();
-              }
-            }
-          }
-        } else if (name.endsWith(Exporter.EXT_OBJ)) {
-          thumbFile = new File(getPath(), name + "/thumbnail.jpg");
-          if (!thumbFile.exists()) {
-            File f = new File(getPath(), name);
-            if (f.exists()) {
-              File model = AbstractActivity.getModel(f);
-              String mtl = Exporter.getMtlResource(model.getAbsolutePath());
-              File file = new File(model.getParent(), mtl + ".png");
-              if (file.exists()) {
-                Bitmap originalBitmap = BitmapFactory.decodeFile(file.getAbsolutePath());;
-                Bitmap resizedBitmap = Bitmap.createScaledBitmap(originalBitmap, 256, 256, false);
-                try (FileOutputStream out = new FileOutputStream(thumbFile.getAbsolutePath())) {
-                  resizedBitmap.compress(Bitmap.CompressFormat.JPEG, 75, out);
-                } catch (Exception e) {
-                  e.printStackTrace();
-                }
-              }
-            }
-          }
+        Bitmap image = readThumbnail(folder);
+        if (image == null) {
+          return;
         }
-        if (thumbFile != null && thumbFile.exists() && thumbFile.length() >= 1024) {
-          Bitmap bitmap = BitmapFactory.decodeFile(thumbFile.getAbsolutePath());
-          int w = bitmap.getWidth();
-          int h = bitmap.getHeight();
-          int o = (Math.max(w, h) - Math.min(w, h)) / 2;
-          if (w < h) {
-            bitmap = Bitmap.createBitmap(bitmap, 0, o, w, w);
-          } else if (w > h) {
-            bitmap = Bitmap.createBitmap(bitmap, o, 0, h, h);
+        mIcons.put(folder, image);
+        mContext.runOnUiThread(() -> {
+          if (view.getTag(R.id.icon) == folder) {
+            view.setImageBitmap(image);
           }
-          if ((bitmap.getWidth() != 256) || (bitmap.getHeight() != 256)) {
-            bitmap = Bitmap.createScaledBitmap(bitmap, 256, 256, true);
-          }
-          Drawable d = new BitmapDrawable(mContext.getResources(), bitmap);
-          synchronized (mIcons) {
-            if (mIcons.containsKey(name)) {
-              mIcons.remove(name);
-            }
-            mIcons.put(name, d);
-          }
-          mContext.runOnUiThread(() -> view.setImageDrawable(d));
-        }
-      } catch (Exception e) {
-        e.printStackTrace();
+        });
+      } catch (IOException | RuntimeException e) {
+        Log.w("FileAdapter", "Unable to load model preview", e);
       }
-    }).start();
+    }));
+  }
+
+  private static Bitmap readThumbnail(File folder) throws IOException {
+    File thumbnail = new File(folder, "thumbnail.jpg");
+    File source = thumbnail;
+    if (!thumbnail.exists()) {
+      if (folder.getName().endsWith(Exporter.EXT_DATASET)) {
+        source = new File(folder, "00000000.jpg");
+      } else {
+        File model = AbstractActivity.getModel(folder);
+        if (model == null || !model.isFile()) {
+          return null;
+        }
+        String texture = Exporter.getMtlResource(model.getAbsolutePath());
+        if (texture == null) {
+          return null;
+        }
+        source = new File(model.getParentFile(), texture + ".png");
+        if (!source.getCanonicalPath().startsWith(folder.getCanonicalPath() + File.separator)) {
+          return null;
+        }
+      }
+    }
+    if (!source.isFile()) {
+      return null;
+    }
+    BitmapFactory.Options options = new BitmapFactory.Options();
+    options.inJustDecodeBounds = true;
+    BitmapFactory.decodeFile(source.getPath(), options);
+    options.inJustDecodeBounds = false;
+    options.inSampleSize = 1;
+    while (Math.max(options.outWidth, options.outHeight) / options.inSampleSize > 512) {
+      options.inSampleSize *= 2;
+    }
+    Bitmap image = BitmapFactory.decodeFile(source.getPath(), options);
+    if (image == null) {
+      return null;
+    }
+    if (!source.equals(thumbnail)) {
+      try (FileOutputStream out = new FileOutputStream(thumbnail)) {
+        image.compress(Bitmap.CompressFormat.JPEG, 75, out);
+      } catch (IOException e) {
+        Log.w("FileAdapter", "Unable to cache model preview", e);
+      }
+    }
+    return ThumbnailUtils.extractThumbnail(image, 256, 256);
   }
 
   public String getPath() {
@@ -299,7 +312,6 @@ class FileAdapter extends BaseAdapter
     ArrayAdapterWithIcons adapter = new ArrayAdapterWithIcons(mContext, values, icons);
     GridView list = dialog.findViewById(R.id.list);
     list.setAdapter(adapter);
-    list.setOnTouchListener((v, event) -> event.getAction() == MotionEvent.ACTION_MOVE);
     list.setOnItemClickListener((adapterView, view, index, l) -> {
       String mode = values.get(index);
       SharedPreferences.Editor e = pref.edit();
@@ -323,6 +335,7 @@ class FileAdapter extends BaseAdapter
 
   public void update() {
     mItems.clear();
+    mIcons.evictAll();
     mSelected.clear();
     mContext.setOptions(mSelected.size());
 
@@ -491,6 +504,7 @@ class FileAdapter extends BaseAdapter
       selection.setVisibility(View.VISIBLE);
     }
 
+    ((View)selection.getParent()).setSelected(mSelected.contains(index));
     mContext.setOptions(mSelected.size());
   }
 

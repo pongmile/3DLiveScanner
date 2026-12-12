@@ -16,6 +16,10 @@ namespace oc {
 
         ~ARCore();
 
+        ArStatus Status() const { return status_; }
+
+        bool HasDepth() const { return depth_mode_ != AR_DEPTH_MODE_DISABLED; }
+
         void Clear(bool detach);
 
         void OnPause();
@@ -63,8 +67,7 @@ namespace oc {
 
         glm::mat4 GetZeroTransform();
 
-        glm::vec4 ToPoint(glm::dmat4& screen2world, double& len,
-                int32_t& depthWidth, int32_t& depthHeight, int& x, int& y, double& depth);
+        void ReleaseSession();
 
         bool UpdateAnchor();
 
@@ -80,22 +83,25 @@ namespace oc {
 
         ARCoreCamera camera;
 
-        glm::mat4 view_mat;
-        glm::mat4 projection_mat;
+        glm::mat4 view_mat{1.0f};
+        glm::mat4 projection_mat{1.0f};
 
         bool face_mode_;
-        bool has_coordinate_system_;
-        bool has_depth_sensor;
+        bool has_coordinate_system_ = false;
+        bool has_depth_sensor = false;
         std::vector<glm::vec4> points;
-        float offset;
-        float resolution;
+        float offset = 0;
+        float resolution = 0;
         bool face_not_all = false;
         bool texture_initialized_ = false;
-        bool useDepth;
-        bool useDepthRaw;
-        int viewportWidth;
-        int viewportHeight;
-        int64_t lastDepthTimestamp;
+        bool owns_session_ = false;
+        bool resumed_ = false;
+        bool frame_ready_ = false;
+        ArStatus status_ = AR_SUCCESS;
+        ArDepthMode depth_mode_ = AR_DEPTH_MODE_DISABLED;
+        int viewportWidth = 0;
+        int viewportHeight = 0;
+        int64_t lastDepthTimestamp = -1;
     };
 }
 

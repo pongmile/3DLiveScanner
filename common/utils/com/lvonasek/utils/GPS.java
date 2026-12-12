@@ -1,6 +1,9 @@
 package com.lvonasek.utils;
 
+import android.Manifest;
 import android.content.Context;
+import android.content.pm.PackageManager;
+import android.os.Looper;
 import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
@@ -19,25 +22,20 @@ public class GPS implements LocationListener {
     count = stopAfter;
     locationManager = (LocationManager) context.getSystemService(Context.LOCATION_SERVICE);
 
-    try {
-      locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 250, 20, this);
-    } catch (Exception e) {
-      e.printStackTrace();
-    }
+    if (context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED)
+      listen(LocationManager.GPS_PROVIDER);
+    if (context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED)
+      listen(LocationManager.NETWORK_PROVIDER);
+  }
 
+  private void listen(String provider) {
     try {
-      locationManager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 250, 50, this);
-    } catch (Exception e) {
-      e.printStackTrace();
-    }
-
-    Location gps = locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER);
-    if (gps != null) {
-      lastLocation = gps;
-    }
-    Location net = locationManager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER);
-    if (net != null) {
-      lastLocation = net;
+      locationManager.requestLocationUpdates(provider, 250, 20, this, Looper.getMainLooper());
+      Location fix = locationManager.getLastKnownLocation(provider);
+      if (fix != null && (lastLocation == null || fix.getTime() > lastLocation.getTime()))
+        lastLocation = fix;
+    } catch (SecurityException | IllegalArgumentException e) {
+      android.util.Log.w("GPS", "Location provider unavailable", e);
     }
   }
 

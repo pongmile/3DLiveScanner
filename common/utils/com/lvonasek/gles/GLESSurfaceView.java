@@ -45,6 +45,12 @@ public class GLESSurfaceView extends SurfaceView implements SurfaceHolder.Callba
     mGLThread.onWindowResize(w, h);
   }
 
+  public void setPaused(boolean paused) {
+    mPaused = paused;
+    if (mGLThread != null)
+      mGLThread.setPaused(paused);
+  }
+
   public void stop()
   {
     if (mGLThread != null)
@@ -57,6 +63,7 @@ public class GLESSurfaceView extends SurfaceView implements SurfaceHolder.Callba
     super.onAttachedToWindow();
     mGLThread = new GLESThread(mThisWeakRef);
     mGLThread.start();
+    if (mPaused) mGLThread.setPaused(true);
   }
 
   @Override
@@ -76,6 +83,7 @@ public class GLESSurfaceView extends SurfaceView implements SurfaceHolder.Callba
   }
 
   private final WeakReference<GLESSurfaceView> mThisWeakRef     = new WeakReference<>(this);
+  private boolean mPaused;
   private GLESThread                           mGLThread;
   protected Renderer                           mRenderer;
 }

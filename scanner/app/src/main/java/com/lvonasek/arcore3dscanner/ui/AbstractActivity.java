@@ -1,16 +1,23 @@
 package com.lvonasek.arcore3dscanner.ui;
 
+import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
-import android.content.res.Resources;
 import android.graphics.Color;
 import android.net.Uri;
-import android.os.Environment;
+import android.os.Build;
+import android.os.Bundle;
+import android.view.Window;
+
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import android.os.Parcelable;
 import android.preference.PreferenceManager;
 import android.util.DisplayMetrics;
@@ -26,7 +33,6 @@ import com.lvonasek.utils.IO;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 public abstract class AbstractActivity extends Activity {
   protected static final String DELETE_POSTFIX = ".#$%";
@@ -34,17 +40,71 @@ public abstract class AbstractActivity extends Activity {
   protected static final String TEMP_DIRECTORY = "dataset";
   protected static final String URL_KEY = "URL2OPEN";
 
-  private static final String NEW_MODEL_DIRECTORY = "/3D Live Scanner/";
-  private static final String OLD_MODEL_DIRECTORY = "/Models/";
+  private static File models;
   private static final int PERMISSIONS_CODE = 1987;
   public static final String TAG = "arcore_app";
 
   private Compass mCompass;
+  private Object backCallback;
+  private boolean backRegistered;
   protected Runnable onPermissionFail = null;
   protected Runnable onPermissionSuccess = null;
   private static final ArrayList<File> toDelete = new ArrayList<>();
-  private static final AtomicBoolean migrationActive = new AtomicBoolean(false);
-  private static final AtomicBoolean restartApp = new AtomicBoolean(false);
+
+  @Override
+  protected void onCreate(Bundle state) {
+    super.onCreate(state);
+    models = new File(getFilesDir(), "Models");
+    if (!models.isDirectory() && !models.mkdirs())
+      Log.e(TAG, "Cannot create model directory");
+    applyInsets(getWindow());
+  }
+
+  static void applyInsets(Window window) {
+    WindowCompat.setDecorFitsSystemWindows(window, false);
+    View content = window.findViewById(android.R.id.content);
+    ViewCompat.setOnApplyWindowInsetsListener(content, (view, insets) -> {
+      Insets safe = insets.getInsets(WindowInsetsCompat.Type.systemBars()
+          | WindowInsetsCompat.Type.displayCutout() | WindowInsetsCompat.Type.ime());
+      view.setPadding(safe.left, safe.top, safe.right, safe.bottom);
+      return insets;
+    });
+    ViewCompat.requestApplyInsets(content);
+  }
+
+  protected void registerBackHandler() {
+    backRegistered = true;
+    if (Build.VERSION.SDK_INT >= 33 && backCallback == null) {
+      android.window.OnBackInvokedCallback callback = this::handleBack;
+      backCallback = callback;
+      getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+          android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback);
+    }
+  }
+
+  protected void handleBack() {
+    finish();
+  }
+
+  @Override
+  @SuppressWarnings("deprecation")
+  @SuppressLint("GestureBackNavigation")
+  public void onBackPressed() {
+    if (backRegistered)
+      handleBack();
+    else
+      super.onBackPressed();
+  }
+
+  @Override
+  protected void onDestroy() {
+    if (Build.VERSION.SDK_INT >= 33 && backCallback != null) {
+      getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(
+          (android.window.OnBackInvokedCallback) backCallback);
+      backCallback = null;
+    }
+    super.onDestroy();
+  }
 
   public float convertDpToPx(float dp) {
     return dp * ((float) getResources().getDisplayMetrics().densityDpi / DisplayMetrics.DENSITY_DEFAULT);
@@ -93,24 +153,6 @@ public abstract class AbstractActivity extends Activity {
       }
     }
     IO.deleteRecursive(file);
-  }
-
-  public int getNavigationBarHeight() {
-    Resources resources = getResources();
-    int resourceId = resources.getIdentifier("navigation_bar_height", "dimen", "android");
-    if (resourceId > 0) {
-      return resources.getDimensionPixelSize(resourceId);
-    }
-    return 0;
-  }
-
-  public int getStatusBarHeight() {
-    int result = 0;
-    int resourceId = getResources().getIdentifier("status_bar_height", "dimen", "android");
-    if (resourceId > 0) {
-      result = getResources().getDimensionPixelSize(resourceId);
-    }
-    return result;
   }
 
   public abstract int getNavigationBarColor();
@@ -210,13 +252,6 @@ public abstract class AbstractActivity extends Activity {
     }
   }
 
-  public static void setOrientation(boolean portrait, Activity activity) {
-    int value = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
-    if (!portrait)
-      value = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
-    activity.setRequestedOrientation(value);
-  }
-
   @Override
   protected void onPause() {
     mCompass.onPause();
@@ -227,41 +262,31 @@ public abstract class AbstractActivity extends Activity {
   protected void onResume() {
     super.onResume();
     setWindow(getStatusBarColor(), getNavigationBarColor());
-    setOrientation(true, this);
 
     mCompass = new Compass(this);
     mCompass.onResume();
   }
 
   public void setWindow(int statusBarColor, int navigationBarColor) {
-    int lFlags = getWindow().getDecorView().getSystemUiVisibility();
-    getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-    getWindow().setStatusBarColor(statusBarColor);
-    getWindow().setNavigationBarColor(navigationBarColor);
-    if (Color.red(navigationBarColor) > 128)
-      getWindow().getDecorView().setSystemUiVisibility(lFlags | View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
-    else
-      getWindow().getDecorView().setSystemUiVisibility(lFlags & ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+    Window window = getWindow();
+    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    window.setStatusBarColor(statusBarColor);
+    window.setNavigationBarColor(navigationBarColor);
+    WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, window.getDecorView());
+    controller.setAppearanceLightStatusBars(Color.red(statusBarColor) > 128);
+    controller.setAppearanceLightNavigationBars(Color.red(navigationBarColor) > 128);
   }
 
   @Override
   public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
     if (requestCode == PERMISSIONS_CODE) {
-      for (int r : grantResults) {
-        if (r != PackageManager.PERMISSION_GRANTED) {
-          if (onPermissionFail != null) {
-            onPermissionFail.run();
-          }
-          onPermissionFail = null;
-          onPermissionSuccess = null;
-          return;
-        }
-      }
-      if (onPermissionSuccess != null) {
-        onPermissionSuccess.run();
-      }
+      boolean granted = grantResults.length > 0;
+      for (int result : grantResults)
+        granted &= result == PackageManager.PERMISSION_GRANTED;
+      Runnable callback = granted ? onPermissionSuccess : onPermissionFail;
       onPermissionSuccess = null;
       onPermissionFail = null;
+      if (callback != null) callback.run();
     }
     else
     {
@@ -302,90 +327,14 @@ public abstract class AbstractActivity extends Activity {
     return null;
   }
 
-  public static String getPath(boolean migrate) {
-    String olddir = Environment.getExternalStorageDirectory().getPath() + OLD_MODEL_DIRECTORY;
-    String newdir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS).getPath() + OLD_MODEL_DIRECTORY;
-    String dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS).getPath() + NEW_MODEL_DIRECTORY;
-
-    if (new File(dir).mkdir())
-      Log.d(TAG, "Directory " + dir + " created");
-    try {
-      if (new File(new File(dir), ".nomedia").createNewFile())
-        Log.d(TAG, ".nomedia in  " + dir + " created");
-    } catch (Exception e) {
-      e.printStackTrace();
-    }
-
-    if (migrate) {
-      synchronized (migrationActive) {
-        migrationActive.set(true);
-      }
-      migrate(olddir, dir);
-      migrate(newdir, dir);
-      synchronized (migrationActive) {
-        migrationActive.set(false);
-        if (restartApp.get()) {
-          System.exit(0);
-        }
-      }
-    }
-    return dir;
+  public static String getPath(boolean ignored) {
+    return models.getAbsolutePath() + File.separator;
   }
 
   public static File getTempPath() {
-    File dir = new File(getPath(false), TEMP_DIRECTORY);
-    if (dir.mkdir())
-      Log.d(TAG, "Directory " + dir + " created");
+    File dir = new File(models, TEMP_DIRECTORY);
+    if (!dir.isDirectory() && !dir.mkdirs())
+      Log.e(TAG, "Cannot create scan workspace");
     return dir;
-  }
-
-  public static boolean hasFilesToMigrate(Context context) {
-    String key = "MIGRATION_DONE";
-    SharedPreferences pref = PreferenceManager.getDefaultSharedPreferences(context);
-    if (pref.getBoolean(key, false)) {
-      return false;
-    }
-    SharedPreferences.Editor e = pref.edit();
-    e.putBoolean(key, true);
-    e.commit();
-
-    String olddir = Environment.getExternalStorageDirectory().getPath() + OLD_MODEL_DIRECTORY;
-    String newdir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS).getPath() + OLD_MODEL_DIRECTORY;
-    if (new File(olddir).exists()) {
-      File[] files = new File(olddir).listFiles();
-      if ((files != null) && (files.length > 0)) {
-        return true;
-      }
-    }
-    if (new File(newdir).exists()) {
-      File[] files = new File(newdir).listFiles();
-      if ((files != null) && (files.length > 0)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  private static void migrate(String olddir, String newdir) {
-    Log.d(TAG, "Migrating " + olddir + " into " + newdir);
-    if (new File(olddir).exists()) {
-      boolean ok = true;
-      File[] files = new File(olddir).listFiles();
-      if (files != null) {
-        for (File file : files) {
-          if (file.renameTo(new File(newdir, file.getName()))) {
-            Log.d(TAG, file.getName() + " migrated");
-          } else {
-            Log.d(TAG, "Unable to migrate " + file.getName());
-            ok = false;
-          }
-        }
-      }
-      if (ok) {
-        if (new File(olddir).delete()) {
-          Log.d(TAG, "Directory " + olddir + " deleted");
-        }
-      }
-    }
   }
 }

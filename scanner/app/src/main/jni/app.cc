@@ -42,10 +42,41 @@ namespace oc {
                                    bool distortion, bool offset, bool flashlight, int mode,
                                    bool clearing, std::string dataset_path) {
 
+        OnDestroy();
+        if (reconstruction.dataset) {
+            std::lock_guard<std::mutex> binder(reconstruction.binder_mutex_);
+            std::lock_guard<std::mutex> render(reconstruction.render_mutex_);
+            for (Mesh& mesh : reconstruction.scene.static_meshes_) {
+                if (mesh.image != reconstruction.frame_image) mesh.Destroy();
+            }
+            reconstruction.scene.static_meshes_.clear();
+            delete reconstruction.frame_image;
+            reconstruction.frame_image = nullptr;
+            delete reconstruction.dataset;
+            reconstruction.dataset = nullptr;
+            reconstruction.frame_index = 0;
+            reconstruction.frame_points.clear();
+            reconstruction.preview_start.clear();
+            reconstruction.depth.ClearEstimates();
+            reconstruction.texturize.ResetPoses();
+            reconstruction.request_newprojection = true;
+            reconstruction.tracked = reconstruction.jumped = reconstruction.photo_mode = false;
+            reconstruction.t3dr_is_running_ = false;
+        }
+        reconstruction.start = clock();
+        oriented = false;
         ar = new ARCoreService(env, context, (ARCoreService::Mode)mode, flashlight);
+        ar_status = ar->Status();
+        if (ar_status != AR_SUCCESS) {
+            LOGE("AR session initialization failed: %d", ar_status.load());
+            delete ar;
+            ar = nullptr;
+            return false;
+        }
         ar->SetOffset(offset ? (float) fabs(res) : 0);
         ar->SetResolution((float)fabs(res));
-        reconstruction.Setup(res, dmin, dmax, noise, holesFilling, poseCorrection, distortion, clearing, dataset_path);
+        reconstruction.Setup(res, dmin, dmax, noise, holesFilling || ar->UsesSparsePoints(),
+                             poseCorrection, distortion, clearing, dataset_path);
 
         std::string access = reconstruction.dataset->GetPath() + "/test.txt";
         FILE* file = fopen(access.c_str(), "w");
@@ -53,14 +84,17 @@ namespace oc {
             fclose(file);
             return true;
         } else {
+            delete ar;
+            ar = nullptr;
             return false;
         }
     }
 
-    void App::OnSurfaceChanged(int width, int height, bool fullhd) {
+    void App::OnSurfaceChanged(int width, int height, bool fullhd, int rotation) {
+        if (width <= 0 || height <= 0) return;
         reconstruction.render_mutex_.lock();
         if (ar) {
-            ar->OnDisplayGeometryChanged(0, width, height, fullhd);
+            ar->OnDisplayGeometryChanged(rotation, width, height, fullhd);
         }
         reconstruction.scene.SetupViewPort(width, height);
         selector.Init(width, height);
@@ -165,7 +199,7 @@ namespace oc {
                                 reconstruction.event_mutex_.unlock();
                             }
 
-                            reconstruction.frame_sparse = ar->GetMode() == ARCoreService::HUAWEI_SFM;
+                            reconstruction.frame_sparse = ar->UsesSparsePoints();
                             if (reconstruction.t3dr_is_running_) {
                                 reconstruction.frame_points = ar->GetPointCloud(maxDiff);
 
@@ -258,6 +292,7 @@ namespace oc {
             } else {
                 reconstruction.lost = true;
             }
+            ar_status = ar->Status();
             reconstruction.scene.renderer->camera.projection = ar->GetProjection();
         }
         if (facemode) {
@@ -406,10 +441,20 @@ namespace oc {
     }
 
     void App::OnPause() {
+        std::lock_guard<std::mutex> lock(reconstruction.render_mutex_);
         if (ar && !reconstruction.paused) {
             ar->OnPause();
             reconstruction.paused = true;
         }
+    }
+
+    void App::OnDestroy() {
+        std::lock_guard<std::mutex> lock(reconstruction.render_mutex_);
+        if (ar && !reconstruction.paused) ar->OnPause();
+        delete ar;
+        ar = nullptr;
+        reconstruction.paused = true;
+        ar_status = 0;
     }
 
     void App::Extract(std::string path, int mode) {
@@ -891,10 +936,15 @@ Java_com_lvonasek_arcore3dscanner_main_JNI_onARServiceConnected(JNIEnv* env, jcl
                                     distortion, offset, flashlight, mode, clearing, jbyteArray2string(env, dataset));
 }
 
+JNIEXPORT jint JNICALL
+Java_com_lvonasek_arcore3dscanner_main_JNI_getARStatus(JNIEnv*, jclass) {
+    return app.GetARStatus();
+}
+
 JNIEXPORT void JNICALL
 Java_com_lvonasek_arcore3dscanner_main_JNI_onGlSurfaceChanged(
-    JNIEnv*, jclass, jint width, jint height, jboolean fullhd) {
-  app.OnSurfaceChanged(width, height, fullhd);
+    JNIEnv*, jclass, jint width, jint height, jboolean fullhd, jint rotation) {
+  app.OnSurfaceChanged(width, height, fullhd, rotation);
 }
 
 JNIEXPORT jboolean JNICALL
@@ -927,6 +977,11 @@ Java_com_lvonasek_arcore3dscanner_main_JNI_onUndoPreviewUpdate(JNIEnv *env, jcla
 JNIEXPORT void JNICALL
 Java_com_lvonasek_arcore3dscanner_main_JNI_onPause(JNIEnv*, jclass) {
     app.OnPause();
+}
+
+JNIEXPORT void JNICALL
+Java_com_lvonasek_arcore3dscanner_main_JNI_onDestroy(JNIEnv*, jclass) {
+    app.OnDestroy();
 }
 
 JNIEXPORT void JNICALL

@@ -39,6 +39,7 @@ namespace oc {
     }
 
     void ARCoreService::OnResume() {
+        last_diff = -1;
         if (mode_ >= HUAWEI_SFM)
             huawei->OnResume();
         else

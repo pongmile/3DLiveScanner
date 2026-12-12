@@ -2,7 +2,17 @@ package com.lvonasek.arcore3dscanner.ui;
 
 import android.content.Context;
 import android.content.Intent;
-import android.content.SharedPreferences;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.os.Build;
+import android.widget.Toast;
+
+import androidx.core.app.NotificationCompat;
+import androidx.core.content.ContextCompat;
+
+import com.lvonasek.arcore3dscanner.R;
 import android.os.IBinder;
 import android.preference.PreferenceManager;
 import android.util.Log;
@@ -21,132 +31,136 @@ public class Service extends android.app.Service
   public static final int SERVICE_PHOTOGRAMMETRY = 4;
 
   private static Runnable action;
-  private static String message;
-  private static String messageNotification;
-  private static AbstractActivity parent;
-  private static boolean running;
-  private static Service service;
+  private static String description;
+  private static Service instance;
+  private static boolean busy;
+  private static final String CHANNEL = "processing";
 
   @Override
-  public synchronized void onCreate() {
-    super.onCreate();
-    service = this;
-    message = "";
-    if (parent == null)
-      return;
-    if ((getRunning(parent) == SERVICE_POSTPROCESS) || (getRunning(parent) == SERVICE_SAVE)) {
-      running = true;
-      new Thread(() -> {
-        while(running) {
-          setMessage(JNI.getEvent(Service.this.getResources()));
-          try
-          {
-            Thread.sleep(1000);
-          } catch (Exception e)
-          {
-            e.printStackTrace();
-          }
-        }
-        message = "";
-      }).start();
+  public int onStartCommand(Intent intent, int flags, int startId) {
+    Runnable task;
+    synchronized (Service.class) {
+      task = action;
+      action = null;
+      if (task == null) {
+        if (!busy) stopSelf(startId);
+        return START_NOT_STICKY;
+      }
+      instance = this;
     }
-    new Thread(() -> action.run()).start();
+
+    try {
+      if (Build.VERSION.SDK_INT >= 26) {
+        getSystemService(NotificationManager.class).createNotificationChannel(
+            new NotificationChannel(CHANNEL, getString(R.string.working), NotificationManager.IMPORTANCE_LOW));
+      }
+      Intent open = new Intent(this, FileManager.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP
+          | Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+      Notification notification = new NotificationCompat.Builder(this, CHANNEL)
+          .setSmallIcon(R.drawable.ic_launcher)
+          .setContentTitle(getString(R.string.app_name))
+          .setContentText(description)
+          .setContentIntent(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE))
+          .setOngoing(true)
+          .build();
+      startForeground(1, notification);
+      new Thread(() -> {
+        try {
+          task.run();
+        } catch (RuntimeException e) {
+          Log.e(AbstractActivity.TAG, "Processing failed", e);
+          fail(this);
+        }
+      }, "scan-processing").start();
+    } catch (RuntimeException e) {
+      Log.e(AbstractActivity.TAG, "Cannot promote service", e);
+      fail(this);
+    }
+    return START_NOT_STICKY;
   }
 
   @Override
-  public int onStartCommand(Intent intent, int flags, int startId)
-  {
-    return START_STICKY;
+  public void onTimeout(int startId, int type) {
+    // Native work cannot be interrupted safely. Keep it serialized until it returns.
+    stopForeground(STOP_FOREGROUND_REMOVE);
+    stopSelf(startId);
   }
 
   @Override
-  public IBinder onBind(Intent intent)
-  {
+  public IBinder onBind(Intent intent) {
     return null;
   }
 
-  public static synchronized void finish(String link)
-  {
-    running = false;
-    service.stopService(new Intent(parent, Service.class));
-    SharedPreferences.Editor e = PreferenceManager.getDefaultSharedPreferences(parent).edit();
-    e.putInt(SERVICE_RUNNING, -Math.abs(getRunning(parent)));
-    e.putString(SERVICE_LINK, link);
-    e.commit();
-    System.exit(0);
+  public static synchronized void finish(String link) {
+    if (instance != null)
+      complete(instance, link, getRunning(instance));
   }
 
-  public static synchronized void forceState(AbstractActivity activity, String link, int state)
-  {
-    running = false;
-    SharedPreferences.Editor e = PreferenceManager.getDefaultSharedPreferences(activity).edit();
-    e.putInt(SERVICE_RUNNING, -Math.abs(state));
-    e.putString(SERVICE_LINK, link);
-    e.commit();
-    System.exit(0);
+  public static synchronized void forceState(AbstractActivity activity, String link, int state) {
+    if (state != SERVICE_NOT_RUNNING && link == null)
+      fail(activity);
+    else
+      complete(activity, link, state);
   }
 
-  public static synchronized void interrupt() {
-    messageNotification = null;
-    message = null;
+  public static synchronized void fail(Context context) {
+    reset(context);
+    Context app = context.getApplicationContext();
+    new android.os.Handler(android.os.Looper.getMainLooper()).post(
+        () -> Toast.makeText(app, R.string.scan_failed, Toast.LENGTH_LONG).show());
   }
 
-  public static synchronized void process(String message, int serviceId, AbstractActivity activity, Runnable runnable)
-  {
-    action = runnable;
-    parent = activity;
-    messageNotification = message;
-
-    SharedPreferences.Editor e = PreferenceManager.getDefaultSharedPreferences(activity).edit();
-    e.putInt(SERVICE_RUNNING, serviceId);
-    e.putString(SERVICE_LINK, "");
-    e.commit();
-    activity.runOnUiThread(() -> activity.startService(new Intent(activity, Service.class)));
-  }
-
-  public static synchronized String getLink(Context context)
-  {
-    SharedPreferences pref = PreferenceManager.getDefaultSharedPreferences(context);
-    return pref.getString(SERVICE_LINK, "");
-  }
-
-  public static synchronized String getMessage()
-  {
-    if (messageNotification == null)
-      return null;
-    if (message == null)
-      return null;
-    return messageNotification + "\n" + message;
-  }
-
-  public static synchronized int getRunning(Context context)
-  {
-    SharedPreferences pref = PreferenceManager.getDefaultSharedPreferences(context);
-    return pref.getInt(SERVICE_RUNNING, SERVICE_NOT_RUNNING);
-  }
-
-  private static synchronized void setMessage(String msg)
-  {
-    message = msg;
-  }
-
-  public static synchronized void setMessageNotification(String msg)
-  {
-    messageNotification = msg;
-  }
-
-  public static synchronized void reset(Context context)
-  {
-    try
-    {
-      service.stopService(new Intent(parent, Service.class));
-    } catch(Exception e)
-    {
-      e.printStackTrace();
+  private static void complete(Context context, String link, int state) {
+    PreferenceManager.getDefaultSharedPreferences(context).edit()
+        .putInt(SERVICE_RUNNING, -Math.abs(state)).putString(SERVICE_LINK, link).commit();
+    if (instance != null) {
+      instance.stopForeground(STOP_FOREGROUND_REMOVE);
+      instance.stopSelf();
+      instance = null;
     }
-    SharedPreferences.Editor e = PreferenceManager.getDefaultSharedPreferences(context).edit();
-    e.putInt(SERVICE_RUNNING, SERVICE_NOT_RUNNING);
-    e.putString(SERVICE_LINK, "");
-    e.commit();
+    action = null;
+    busy = false;
+  }
+
+  public static synchronized void process(String message, int serviceId, AbstractActivity activity, Runnable runnable) {
+    if (busy) return;
+    busy = true;
+    action = runnable;
+    description = message;
+    PreferenceManager.getDefaultSharedPreferences(activity).edit()
+        .putInt(SERVICE_RUNNING, serviceId).putString(SERVICE_LINK, "").commit();
+    activity.runOnUiThread(() -> {
+      try {
+        ContextCompat.startForegroundService(activity, new Intent(activity, Service.class));
+      } catch (RuntimeException e) {
+        Log.e(AbstractActivity.TAG, "Cannot start service", e);
+        fail(activity);
+        activity.finish();
+      }
+    });
+  }
+
+  public static synchronized String getLink(Context context) {
+    return PreferenceManager.getDefaultSharedPreferences(context).getString(SERVICE_LINK, "");
+  }
+
+  public static synchronized String getMessage() {
+    if (instance != null && getRunning(instance) != SERVICE_SKETCHFAB)
+      return description + "\n" + JNI.getEvent(instance.getResources());
+    return description;
+  }
+
+  public static synchronized int getRunning(Context context) {
+    int state = PreferenceManager.getDefaultSharedPreferences(context).getInt(SERVICE_RUNNING, SERVICE_NOT_RUNNING);
+    if (state > 0 && !busy) {
+      // A process restart cannot restore a pending native Runnable.
+      fail(context);
+      return SERVICE_NOT_RUNNING;
+    }
+    return state;
+  }
+
+  public static synchronized void reset(Context context) {
+    complete(context, "", SERVICE_NOT_RUNNING);
   }
 }

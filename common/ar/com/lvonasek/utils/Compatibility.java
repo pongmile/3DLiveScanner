@@ -107,26 +107,24 @@ public class Compatibility {
     }
 
     public static boolean isGoogleDepthSupported(Activity activity) {
+        if (!isPlayStoreSupported(activity)) return false;
+        Session session = null;
         try {
-            if (!isPlayStoreSupported(activity)) {
-                return false;
-            }
-
-            Session session = new Session(activity);
+            session = new Session(activity);
             return session.isDepthModeSupported(Config.DepthMode.RAW_DEPTH_ONLY);
         } catch (Exception e) {
             e.printStackTrace();
+        } finally {
+            if (session != null) session.close();
         }
         return false;
     }
 
     public static boolean isGoogleToFSupported(Activity activity) {
+        if (!isPlayStoreSupported(activity)) return false;
+        Session session = null;
         try {
-            if (!isPlayStoreSupported(activity)) {
-                return false;
-            }
-
-            Session session = new Session(activity);
+            session = new Session(activity);
             for (CameraConfig config : session.getSupportedCameraConfigs()) {
                 if (config.getDepthSensorUsage() == CameraConfig.DepthSensorUsage.REQUIRE_AND_USE) {
                     return true;
@@ -134,6 +132,8 @@ public class Compatibility {
             }
         } catch (Exception e) {
             e.printStackTrace();
+        } finally {
+            if (session != null) session.close();
         }
         return false;
     }

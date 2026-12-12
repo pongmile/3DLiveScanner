@@ -1,0 +1,6 @@
+scanner/gradlew text eol=lf
+scanner/gradlew.bat text eol=crlf
+*.sh text eol=lf
+*.so binary
+*.jar binary
+*.aar binary

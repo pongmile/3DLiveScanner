@@ -8,7 +8,7 @@ namespace oc {
         return indices[0] == o.indices[0] && indices[1] == o.indices[1] && indices[2] == o.indices[2];
     }
 
-    TangoScan::TangoScan() {
+    TangoScan::TangoScan() : context(nullptr) {
         graph = 0;
         compo = 0;
         merge = 0;
@@ -29,6 +29,7 @@ namespace oc {
     void TangoScan::ClearContext() {
         Tango3DR_clear(context);
         Tango3DR_ReconstructionContext_destroy(context);
+        context = nullptr;
         Setup3DR(res_, dmin_, dmax_, noise_, clearing_);
         lastMerged.clear();
     }
@@ -131,21 +132,19 @@ namespace oc {
     }
 
     void TangoScan::Reset3DR(double res, double dmin, double dmax, int noise, bool clearing) {
-        Tango3DR_Status ret;
-        for (std::pair<GridIndex, Tango3DR_Mesh*> p : meshes) {
-            ret = Tango3DR_Mesh_destroy(p.second);
-            if (ret != TANGO_3DR_SUCCESS)
-                exit(EXIT_SUCCESS);
-            delete p.second;
-        }
-        meshes.clear();
-        Tango3DR_clear(context);
-        Tango3DR_ReconstructionContext_destroy(context);
         Setup3DR(res, dmin, dmax, noise, clearing);
-        lastMerged.clear();
     }
 
     void TangoScan::Setup3DR(double res, double dmin, double dmax, int noise, bool clearing) {
+        if (context) {
+            ClearGeometry();
+            Tango3DR_ReconstructionContext_destroy(context);
+            context = nullptr;
+        }
+        lastMerged.clear();
+        components.clear();
+        added.clear();
+        xorEdges.clear();
         Tango3DR_Config t3dr_config = Tango3DR_Config_create(TANGO_3DR_CONFIG_RECONSTRUCTION);
         Tango3DR_Status t3dr_err;
         t3dr_err = Tango3DR_Config_setDouble(t3dr_config, "resolution", res);

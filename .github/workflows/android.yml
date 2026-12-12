@@ -1,0 +1,104 @@
+name: Android scanner
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scanner-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - name: Install pinned SDK components
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'build-tools;35.0.0' 'ndk;28.2.13676358'
+      - name: Test ARCore depth selection and image buffers
+        run: |
+          for test in tests/native/*_test.cc; do
+            g++ -std=c++11 -Wall -Wextra -Werror -Iarcore/include "$test" -o "$RUNNER_TEMP/native-test"
+            "$RUNNER_TEMP/native-test"
+          done
+      - name: Test, lint and build release
+        working-directory: scanner
+        run: ./gradlew --no-daemon --max-workers=3 :app:testReleaseUnitTest :app:lintRelease :app:assembleRelease
+      - name: Check native libraries and packaging
+        run: |
+          apk=scanner/app/build/outputs/apk/release/app-release-unsigned.apk
+          python3 tools/check_apk.py "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 "$apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scanner-unsigned
+          path: scanner/app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: scanner-unsigned
+      - name: Check version and align
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          if [[ ! -x "$tools/apksigner" ]]; then
+            yes | sdkmanager --licenses >/dev/null || true
+            sdkmanager 'build-tools;36.0.0'
+          fi
+          "$tools/aapt" dump badging app-release-unsigned.apk > "$RUNNER_TEMP/badging"
+          grep -F "package: name='com.lvonasek.arcore3dscanner.modern'" "$RUNNER_TEMP/badging"
+          grep -F "versionName='${TAG#v}'" "$RUNNER_TEMP/badging"
+          echo "TOOLS=$tools" >> "$GITHUB_ENV"
+          echo "APK=3DLiveScanner-$TAG-arm64.apk" >> "$GITHUB_ENV"
+      - name: Sign and verify release certificate
+        env:
+          KEY_B64: ${{ secrets.SCANNER_SIGNING_P12 }}
+          SCANNER_PASS: ${{ secrets.SCANNER_SIGNING_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/scanner.p12"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$KEY_B64" | base64 --decode > "$key"
+          "$TOOLS/apksigner" sign --ks "$key" --ks-key-alias scanner --ks-pass env:SCANNER_PASS \
+            --v4-signing-enabled false --out "$APK" app-release-unsigned.apk
+          "$TOOLS/apksigner" verify --verbose --print-certs "$APK" | tee "$RUNNER_TEMP/signature"
+          grep -Fi 'certificate SHA-256 digest: 0cacae88b6eecb5eafb31410fa04c57144a84631ba4919513f4f775bafeeecdb' "$RUNNER_TEMP/signature"
+          "$TOOLS/zipalign" -c -P 16 4 "$APK"
+          sha256sum "$APK" > "$APK.sha256"
+      - name: Publish APK and SHA-256
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" "$APK" "$APK.sha256" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "3D Live Scanner $TAG · Android arm64" \
+            --notes "Download the signed .apk asset below on an arm64 Android phone. Install or update Google Play Services for AR before scanning. Depth support is checked on the device. This edition installs separately from the original scanner. Export scans before uninstalling."

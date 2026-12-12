@@ -1,0 +1,199 @@
+<resources>
+    <string name="no_data">ยังไม่มีโมเดล 3 มิติ</string>
+    <string name="migrating_data">กำลังย้ายข้อมูลไปยังโฟลเดอร์ใหม่…</string>
+    <string name="name_exists">มีโมเดลชื่อนี้แล้ว</string>
+    <string name="invalid_name">ชื่อไฟล์ไม่ถูกต้อง</string>
+    <string name="delete">ลบข้อมูล</string>
+    <string name="capture">สแกน</string>
+    <string name="settings">การตั้งค่า</string>
+    <string name="scene_res">เลือกความละเอียดการสแกน</string>
+    <string name="jump">การติดตามการเคลื่อนไหวคลาดเคลื่อน ตรวจสอบตำแหน่งที่แสดงแล้วแตะปุ่มบันทึกเพื่อสแกนต่อ</string>
+    <string name="move">ขยับอุปกรณ์ไปรอบ ๆ เพื่อเริ่มสแกน</string>
+    <string name="continue_question">ต้องการดำเนินการต่อไหม</string>
+    <string name="info">การใช้แอปนี้หมายถึงคุณยอมรับ#BEGIN#นโยบายความเป็นส่วนตัว#END#ของเรา\n\nข้อมูลทั้งหมดจะบันทึกไว้ในโฟลเดอร์ \"Models\" ในอุปกรณ์ของคุณ</string>
+    <string name="share_via">แชร์ผ่าน</string>
+    <string name="postprocess">ประมวลผลหลังสแกน</string>
+    <string name="wait">โปรดรอสักครู่</string>
+    <string name="export">ส่งออกข้อมูล</string>
+    <string name="folder_new">โฟลเดอร์ใหม่</string>
+    <string name="folder_up">(โฟลเดอร์หลัก)</string>
+    <string name="data_saved">บันทึกข้อมูลเป็น</string>
+    <string name="lowend_device">อุปกรณ์นี้ยังไม่ผ่านการรับรอง Google Depth API ประสิทธิภาพการสแกนอาจลดลง</string>
+    <string name="permissions_required">โปรดอนุญาตให้แอปใช้กล้องและเข้าถึงพื้นที่เก็บข้อมูลสำหรับการสแกน 3 มิติ</string>
+    <string name="policy_accepted">ฉันอ่านและยอมรับนโยบายความเป็นส่วนตัวแล้ว</string>
+    <string name="more_items">หลายรายการ</string>
+    <string name="show_normals">แสดงเวกเตอร์ตั้งฉากกับพื้นผิว</string>
+    <string name="photo_mode">โหมดถ่ายภาพ</string>
+    <string name="privacy_policy">นโยบายความเป็นส่วนตัว</string>
+    <string name="sensor_usage">การใช้เซ็นเซอร์</string>
+    <string name="scan_postprocess">ประมวลผลหลังสแกน</string>
+    <string name="scan_visualisations">การแสดงผลขณะสแกน</string>
+    <string name="scan_parameters">พารามิเตอร์การสแกน</string>
+    <string name="mode_realtime">สแกนในอาคารหรือกลางแจ้ง</string>
+    <string name="mode_dataset">บันทึกชุดข้อมูล</string>
+    <string name="mode_face">สแกนใบหน้า</string>
+    <string name="scan_single_room">สแกนห้องเดียว</string>
+    <string name="scan_large_interior">สแกนพื้นที่ขนาดใหญ่ในอาคาร</string>
+    <string name="scan_exterior">สแกนภายนอกอาคาร</string>
+    <string name="export_floorplan">ส่งออกเป็นแปลนพื้น</string>
+    <string name="export_pointcloud">ส่งออกเป็นกลุ่มจุด</string>
+    <string name="export_model">ส่งออกเป็นโมเดล 3 มิติ</string>
+    <string name="profile_resolution">ความละเอียด</string>
+    <string name="editor_main_edit">แก้ไข</string>
+    <string name="editor_edit_undo">เลิกทำ</string>
+    <string name="action_cancel">ยกเลิกการทำงาน</string>
+    <string name="enter_filename">ป้อนชื่อไฟล์</string>
+    <string name="failed">ประมวลผลไม่สำเร็จ ข้อมูลที่สแกนสูญหาย</string>
+    <string name="finished">ดำเนินการเสร็จแล้ว</string>
+    <string name="paused">หยุดสแกนชั่วคราว</string>
+    <string name="postprocessing">กำลังประมวลผลโมเดล…</string>
+    <string name="saving">กำลังบันทึกโมเดล…</string>
+    <string name="turn_off">คุณออกจากแอปได้โดยไม่สูญเสียข้อมูล</string>
+    <string name="warning">คำเตือน</string>
+    <string name="working">กำลังประมวลผล โปรดอย่าปิดเครื่องหรือเปิดแอป AR อื่น</string>
+    <string name="event_analyse">กำลังวิเคราะห์ภาพถ่าย</string>
+    <string name="event_features">พบปัญหาในการติดตามการเคลื่อนไหว</string>
+    <string name="event_convert">กำลังแปลงข้อมูล</string>
+    <string name="event_image">กำลังประมวลผลภาพ</string>
+    <string name="event_merge">กำลังรวมผลลัพธ์</string>
+    <string name="event_process">กำลังประมวลผลโมเดล</string>
+    <string name="event_simplify">กำลังลดความซับซ้อนของรูปทรง</string>
+    <string name="event_unwrap">กำลังคลี่พื้นผิว</string>
+    <string name="scan_discard">การดำเนินการนี้จะทิ้งข้อมูลที่สแกนไว้</string>
+    <string name="scan_finish">การบันทึกจะสิ้นสุดการสแกน</string>
+    <string name="scan_rewind">ย้อนกลับไปยังจุดที่ต้องการสแกนต่อ</string>
+    <string name="scan_1cm">1 ซม. - ห้องขนาดเล็ก</string>
+    <string name="scan_2cm">2 ซม. - ภายในอาคาร</string>
+    <string name="scan_4cm">4 ซม. - ภายนอกอาคาร</string>
+    <string name="scan_8cm">8 ซม. - สแกนเร็ว</string>
+    <string name="screenshot">ภาพหน้าจอ</string>
+    <string name="videoshot">วิดีโอหมุนรอบโมเดล</string>
+    <string name="record_model">เริ่มสแกนหรือสแกนต่อ</string>
+    <string name="pause_scan">หยุดสแกนชั่วคราว</string>
+    <string name="take_photo">ถ่ายภาพ</string>
+    <string name="save_scan">บันทึกผลการสแกน</string>
+    <string name="discard_scan">ทิ้งผลการสแกน</string>
+    <string name="scan_options">ตัวเลือกการสแกน</string>
+    <string name="view_orbit">มุมมองหมุนรอบโมเดล</string>
+    <string name="view_top">มุมมองด้านบน</string>
+    <string name="view_first">มุมมองบุคคลที่หนึ่ง</string>
+    <string name="view_vr">มุมมอง VR</string>
+    <string name="show_position">แสดงตำแหน่ง</string>
+    <string name="rename_model">เปลี่ยนชื่อหรือย้าย</string>
+    <string name="history_back">ย้อนกลับหนึ่งขั้น</string>
+    <string name="history_back_fast">ย้อนกลับสิบขั้น</string>
+    <string name="history_forward">เลื่อนไปข้างหน้าหนึ่งขั้น</string>
+    <string name="history_forward_fast">เลื่อนไปข้างหน้าสิบขั้น</string>
+    <string name="editor_back_save">กลับหรือบันทึกการเปลี่ยนแปลง</string>
+    <string name="memory_available">หน่วยความจำว่าง %1$d เมกะไบต์</string>
+    <string name="battery_percent">แบตเตอรี่ %1$d%%</string>
+    <string name="scan_camera_required">โปรดอนุญาตให้แอปใช้กล้องเพื่อเริ่มสแกน</string>
+    <string name="scan_unavailable">กล้องหรือบริการ AR ไม่พร้อมใช้งาน โปรดติดตั้งหรืออัปเดตบริการ AR แล้วลองอีกครั้ง</string>
+    <string name="scan_failed">ดำเนินการไม่สำเร็จ ระบบเก็บข้อมูลการสแกนที่เหลือไว้แล้ว</string>
+    <string name="scan_storage">ผลการสแกนเก็บไว้ในพื้นที่ส่วนตัวของแอปและจะถูกลบเมื่อถอนการติดตั้ง แชร์ผลการสแกนเพื่อเก็บสำเนาไว้</string>
+    <string name="editor_main_colors">สี</string>
+    <string name="editor_main_select">เลือก</string>
+    <string name="editor_main_transform">ปรับรูปทรง</string>
+    <string name="editor_colors_contrast">ความต่างสี</string>
+    <string name="editor_colors_gamma">แกมมา</string>
+    <string name="editor_colors_saturation">ความอิ่มสี</string>
+    <string name="editor_colors_tone">โทนสี</string>
+    <string name="editor_colors_reset">รีเซ็ต</string>
+    <string name="editor_select_all">ทั้งหมด/ไม่เลือก</string>
+    <string name="editor_select_object">วัตถุ</string>
+    <string name="editor_select_object_desc">แตะวัตถุที่ต้องการเลือก</string>
+    <string name="editor_select_circle">วงกลม</string>
+    <string name="editor_select_circle_desc">ลากนิ้วบนหน้าจอเพื่อเลือกพื้นที่วงกลม</string>
+    <string name="editor_select_rect">สี่เหลี่ยม</string>
+    <string name="editor_select_rect_desc">ลากนิ้วบนหน้าจอเพื่อเลือกพื้นที่สี่เหลี่ยม</string>
+    <string name="editor_select_less">ลดพื้นที่</string>
+    <string name="editor_select_more">เพิ่มพื้นที่</string>
+    <string name="editor_transform_clone">คัดลอก</string>
+    <string name="editor_transform_delete">ลบ</string>
+    <string name="editor_transform_move">ย้าย</string>
+    <string name="editor_transform_rotate">หมุน</string>
+    <string name="editor_transform_scale">ปรับขนาด</string>
+    <string name="editor_edit_visualisation">การแสดงผล</string>
+    <string name="editor_deselect">เลิกเลือก</string>
+    <string name="upgrade">อัปเกรด</string>
+    <string name="upgrade_details">เมื่อเทียบกับรุ่นฟรี รุ่นชำระเงินมีการตั้งค่าเพิ่มเติม ไม่มีโฆษณา และสามารถบันทึกชุดข้อมูลได้ ซึ่งช่วยให้คุณ:\n- ส่งออกแปลนพื้น\n- ส่งออกกลุ่มจุดดิบ</string>
+    <string name="storage_bug">แอปตรวจพบว่าอุปกรณ์ของคุณได้รับผลกระทบจากบั๊กของ Android ที่ทำให้เข้าถึงข้อมูลบางส่วนไม่ได้ แอปจะไม่สามารถทำงานได้ตามปกติจนกว่าจะแก้ไขปัญหานี้\n\nปัญหานี้ต้องแก้ไขด้วยตนเองเท่านั้น</string>
+    <string name="resolve_manually">แก้ไขปัญหา</string>
+    <string name="description">คำอธิบาย:</string>
+    <string name="model_name">ชื่อโมเดล:</string>
+    <string name="sketchfab_dialog_title">อัปโหลดไปยัง Sketchfab</string>
+    <string name="sketchfab_pro">โปรดทราบว่าไฟล์ที่มีขนาดเกิน 100 MB ต้องใช้บัญชี Sketchfab PRO มิฉะนั้นการอัปโหลดอาจล้มเหลว</string>
+    <string name="sketchfab_upload_ready">บีบอัดโมเดลเสร็จแล้วและพร้อมอัปโหลด</string>
+    <string name="sketchfab_uploading">กำลังอัปโหลดโมเดลไปยัง Sketchfab…</string>
+    <string name="tags">แท็ก:</string>
+    <string name="upload">อัปโหลด</string>
+    <string name="upload_size_is">ขนาดรวมที่ต้องการอัปโหลดคือ</string>
+    <string name="analyse_summary">วิเคราะห์ภาพถ่ายก่อนสร้างพื้นผิวเพื่อให้ใช้เฉพาะภาพที่คมชัด</string>
+    <string name="poisson">การสร้างพื้นผิวแบบ Poisson</string>
+    <string name="poisson_summary">เปิดใช้อัลกอริทึมหลังการสแกนเพื่ออุดรูโหว่ในรูปทรงโมเดล โปรดทราบว่าวิธีนี้ไม่เหมาะกับพื้นที่เปิดโล่งและอาจทำให้ประมวลผลนานขึ้น</string>
+    <string name="textures">จำกัดจำนวนเท็กซ์เจอร์</string>
+    <string name="textures_summary">จำกัดจำนวนแผ่นเท็กซ์เจอร์ จำนวนที่มากขึ้นจะให้คุณภาพภาพที่ดีขึ้น</string>
+    <string-array name="textures_names">
+        <item>เท็กซ์เจอร์เดียว</item>
+        <item>สูงสุด 4 เท็กซ์เจอร์</item>
+        <item>ไม่จำกัด</item>
+    </string-array>
+    <string name="anchor">แสดงจุดยึดระหว่างสแกน</string>
+    <string name="anchor_summary">จุดยึดช่วยเพิ่มความเสถียรในการติดตามตำแหน่งของอุปกรณ์</string>
+    <string name="grid">แสดงตารางพื้น</string>
+    <string name="grid_summary">ตารางพื้นช่วยให้เข้าใจมิติและระยะในพื้นที่ 3 มิติได้ง่ายขึ้น</string>
+    <string name="camera">แสดงภาพจากกล้องระหว่างสแกน</string>
+    <string name="camera_summary">การแสดงภาพจากกล้องช่วยเพิ่มข้อมูลขณะสแกน แต่อาจทำให้เครื่องร้อนขึ้นและลดประสิทธิภาพการสแกน</string>
+    <string name="offset">เพิ่มระยะชดเชยให้รูปทรง</string>
+    <string name="offset_summary">การเพิ่มระยะชดเชยช่วยให้สแกนวัตถุบางจากทั้งสองด้านได้ แต่จะทำให้ความแม่นยำของรูปทรงลดลง</string>
+    <string name="depth_sensor">ใช้เซ็นเซอร์วัดความลึก</string>
+    <string name="depth_sensor_summary">เซ็นเซอร์วัดความลึกแบบแอ็กทีฟให้ความแม่นยำสูงกว่าและเก็บรายละเอียดได้มากกว่า</string>
+    <string name="gps">ใช้ GPS เพื่อแท็กตำแหน่ง</string>
+    <string name="gps_summary">การใช้แท็ก GPS ช่วยให้แสดงตำแหน่งที่สแกนโมเดลบนแผนที่ได้</string>
+    <string name="fullhd">บันทึกภาพถ่ายระดับ FullHD</string>
+    <string name="fullhd_summary">การบันทึกภาพถ่าย FullHD ลงในชุดข้อมูลช่วยให้ใช้ข้อมูลต่อในซอฟต์แวร์โฟโตแกรมเมตรีได้ แต่จะทำให้การสแกนช้าลง</string>
+    <string name="align_pose">ปรับเทียบตำแหน่งอุปกรณ์</string>
+    <string name="align_pose_summary">ปรับตำแหน่งของอุปกรณ์เพื่อเพิ่มคุณภาพของเท็กซ์เจอร์ แต่จะทำให้การบันทึกช้าลงมาก</string>
+    <string name="flash_light">ใช้ไฟฉาย</string>
+    <string name="flash_light_summary">ไฟฉายช่วยให้สแกนในที่มืดได้ง่ายขึ้น</string>
+    <string name="decimation">ลดจำนวนโพลีกอน</string>
+    <string name="decimation_summary">ในขั้นตอนการประมวลผลหลังสแกน ระบบจะลดจำนวนโพลีกอนของโมเดลให้เหมาะสม</string>
+    <string-array name="decimation_names">
+        <item>รายละเอียดสูงสุด</item>
+        <item>เหมาะสำหรับ VR</item>
+        <item>โพลีกอนต่ำ</item>
+    </string-array>
+    <string name="limit">จำกัดระยะการสแกน</string>
+    <string name="limit_summary">การจำกัดระยะการสแกนช่วยให้สแกนเฉพาะส่วนของวัตถุได้ง่ายขึ้นและกรองข้อมูลความลึกระยะไกลที่แม่นยำน้อยกว่าออก</string>
+    <string-array name="limit_names">
+        <item>1 เมตร - วัตถุเท่านั้น</item>
+        <item>2 เมตร - แม่นยำสูงสุด</item>
+        <item>4 เมตร - สแกนเร็ว</item>
+        <item>ไม่จำกัดระยะด้วยซอฟต์แวร์</item>
+    </string-array>
+    <string name="noise">ตัวกรองสัญญาณรบกวน</string>
+    <string name="noise_summary">การใช้ตัวกรองสัญญาณรบกวนช่วยลดรูปทรงที่ผิดพลาดในการสแกน แต่อาจทำให้ความเร็วในการสแกนลดลง</string>
+    <string-array name="noise_names">
+        <item>ไม่ใช้ตัวกรอง</item>
+        <item>ตัวกรองระดับปกติ</item>
+        <item>ตัวกรองระดับเข้มข้น</item>
+    </string-array>
+    <string name="clearing">ล้างพื้นที่ว่าง</string>
+    <string name="clearing_summary">ฟีเจอร์นี้จะลบข้อมูลในฉากที่ปรากฏขึ้นเพียงชั่วคราวออก</string>
+    <string-array name="shares">
+        <item>กล่องโต้ตอบของ Android</item>
+        <item>ตัวแปลงออนไลน์</item>
+        <item>Sketchfab</item>
+    </string-array>
+    <string name="fd_diameter">เส้นผ่านศูนย์กลาง</string>
+    <string name="fd_length">ความยาว</string>
+    <string name="fd_volume">ปริมาตร</string>
+    <string name="fd_write_scan_desc">เขียนคำอธิบายการสแกน</string>
+    <string name="fd_select_scan_type">เลือกประเภทการสแกน</string>
+    <string name="fd_scan_type_trunk">ลำต้น</string>
+    <string name="fd_scan_type_stack">กองไม้</string>
+    <string name="fd_scan_type_transport">การขนส่ง</string>
+    <string name="fd_scan_type_tree">ต้นไม้</string>
+    <string name="fd_scan_type_other">อื่น ๆ</string>
+    <string name="fd_scan_limit">ถึงจำนวนการสแกนสูงสุดแล้ว ลบการสแกนบางส่วนออกเพื่อดำเนินการต่อ หรือติดต่อ office@forestdesign.ro เพื่อสอบถามเพิ่มเติม</string>
+</resources>

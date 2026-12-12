@@ -1,0 +1,26 @@
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:ignore="MissingTranslation">
+    <string name="record_model">Start or resume scanning</string>
+    <string name="pause_scan">Pause scanning</string>
+    <string name="take_photo">Capture photo</string>
+    <string name="save_scan">Save scan</string>
+    <string name="discard_scan">Discard scan</string>
+    <string name="scan_options">Scan options</string>
+    <string name="view_orbit">Orbit view</string>
+    <string name="view_top">Top view</string>
+    <string name="view_first">First-person view</string>
+    <string name="view_vr">VR view</string>
+    <string name="show_position">Show location</string>
+    <string name="rename_model">Rename or move</string>
+    <string name="history_back">Back one step</string>
+    <string name="history_back_fast">Back ten steps</string>
+    <string name="history_forward">Forward one step</string>
+    <string name="history_forward_fast">Forward ten steps</string>
+    <string name="editor_back_save">Back or save changes</string>
+    <string name="memory_available">%1$d MB free</string>
+    <string name="battery_percent">Battery %1$d%%</string>
+    <string name="scan_camera_required">Allow camera access to start scanning.</string>
+    <string name="scan_unavailable">The camera or AR service is unavailable. Install or update AR services and try again.</string>
+    <string name="scan_failed">Operation failed. Any remaining scan data has been kept.</string>
+    <string name="scan_storage">Scans are stored privately and removed when you uninstall the app. Share scans to keep a copy.</string>
+</resources>

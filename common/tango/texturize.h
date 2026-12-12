@@ -31,6 +31,7 @@ namespace oc {
         void SetEvent(std::string value) { event = value; }
         void SetTextureParams(int detail, int res, int count) { meshSimplification = detail, textureResolution = res; textureCount = count; }
         void UpdatePoses(Dataset* dataset);
+        void ResetPoses() { poses = width = height = 0; event.clear(); }
 
     private:
         void ScaleMesh(Tango3DR_Mesh* mesh, float s);

@@ -2,9 +2,9 @@ package com.lvonasek.arcore3dscanner.main;
 
 import android.content.Intent;
 import android.graphics.Bitmap;
-import android.graphics.Point;
+import android.os.SystemClock;
 import android.net.Uri;
-import android.view.Display;
+import android.util.Log;
 import android.view.MotionEvent;
 import android.view.View;
 import android.widget.ImageButton;
@@ -23,6 +23,10 @@ import com.lvonasek.utils.GestureDetector;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.nio.IntBuffer;
+import java.io.IOException;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import javax.microedition.khronos.opengles.GL10;
 
@@ -51,8 +55,15 @@ public class CameraControl {
     private float mYawR = 0;
     private float mDiff = 0;
 
-    private File mMakeThumbnail = null;
-    private boolean mShareThumbnail = false;
+    private static final class Capture {
+        final boolean share;
+        final CountDownLatch ready = new CountDownLatch(1);
+        Bitmap frame;
+
+        Capture(boolean share) { this.share = share; }
+    }
+
+    private final AtomicReference<Capture> pendingCapture = new AtomicReference<>();
     private boolean mViewMode = false;
 
     public CameraControl(Main activity, DistanceMeasuring distanceMeasuring, Editor editor) {
@@ -201,60 +212,87 @@ public class CameraControl {
 
     private Bitmap createBitmapFromGLSurface(int x, int y, int w, int h, GL10 gl) {
         int bitmapBuffer[] = new int[w * h];
-        int bitmapSource[] = new int[w * h];
+
         IntBuffer intBuffer = IntBuffer.wrap(bitmapBuffer);
         intBuffer.position(0);
 
         try {
             gl.glReadPixels(x, y, w, h, GL10.GL_RGBA, GL10.GL_UNSIGNED_BYTE, intBuffer);
-            int offset1, offset2;
+            int offset1;
             for (int i = 0; i < h; i++) {
                 offset1 = i * w;
-                offset2 = (h - i - 1) * w;
+
                 for (int j = 0; j < w; j++) {
                     int texturePixel = bitmapBuffer[offset1 + j];
                     int blue = (texturePixel >> 16) & 0xff;
                     int red = (texturePixel << 16) & 0x00ff0000;
                     int pixel = (texturePixel & 0xff00ff00) | red | blue;
-                    bitmapSource[offset2 + j] = pixel;
+                    bitmapBuffer[offset1 + j] = pixel;
                 }
             }
         } catch (Exception e) {
             return null;
         }
-        return Bitmap.createBitmap(bitmapSource, w, h, Bitmap.Config.ARGB_8888);
+        return Bitmap.createBitmap(bitmapBuffer, w * (h - 1), -w, w, h, Bitmap.Config.ARGB_8888);
     }
 
-    public void captureBitmap(boolean forced, String objFile)
-    {
-        final File thumbFile = new File(new File(objFile).getParent(), Exporter.getMtlResource(objFile) + ".png");
-        if (forced || !thumbFile.exists() || thumbFile.length() < 1024)
-        {
-            try {
-                while(!JNI.animFinished())
-                {
-                    Thread.sleep(20);
-                }
-            } catch (InterruptedException e)
-            {
-                e.printStackTrace();
-            }
-            synchronized(this) {
-                mMakeThumbnail = thumbFile;
-                mShareThumbnail = forced;
-            }
-            try {
-                while(mMakeThumbnail != null)
-                {
-                    Thread.sleep(20);
-                }
-            } catch (InterruptedException e)
-            {
-                e.printStackTrace();
+    private static void writePng(Bitmap bitmap, File destination) throws IOException {
+        try (FileOutputStream out = new FileOutputStream(destination)) {
+            if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) {
+                throw new IOException("PNG compression failed");
             }
         }
     }
 
+    // Called on a worker. Only glReadPixels and conversion require the render thread.
+    public void captureBitmap(boolean forced, String objFile) {
+        if (objFile == null) return;
+        File target = new File(new File(objFile).getParent(), Exporter.getMtlResource(objFile) + ".png");
+        if (!forced && target.length() >= 1024) return;
+        Capture request = new Capture(forced);
+        try {
+            long until = SystemClock.elapsedRealtime() + 5000;
+            while (!JNI.animFinished()) {
+                if (SystemClock.elapsedRealtime() >= until || mActivity.isDestroyed()) return;
+                Thread.sleep(20);
+            }
+            if (!pendingCapture.compareAndSet(null, request)) return;
+            if (!request.ready.await(5, TimeUnit.SECONDS) || request.frame == null) return;
+            Bitmap frame = request.frame;
+            int size = Math.min(frame.getWidth(), frame.getHeight());
+            Bitmap square = Bitmap.createBitmap(frame, (frame.getWidth() - size) / 2,
+                    (frame.getHeight() - size) / 2, size, size);
+            Bitmap thumbnail = Bitmap.createScaledBitmap(square, 256, 256, true);
+            File temp = File.createTempFile("thumb-", ".png", target.getParentFile());
+            try {
+                writePng(thumbnail, temp);
+                if (!temp.renameTo(target)) throw new IOException("Cannot save preview");
+                File legacy = new File(target.getParentFile(), "thumbnail.jpg");
+                if (legacy.exists() && !legacy.delete()) Log.w("Scanner", "Old preview retained");
+            } finally {
+                if (temp.exists() && !temp.delete()) Log.w("Scanner", "Temporary preview retained");
+            }
+            if (forced) {
+                File file = new File(AbstractActivity.getTempPath(), "3DLiveScanner.png");
+                writePng(frame, file);
+                Uri uri = FileProvider.getUriForFile(mActivity, BuildConfig.APPLICATION_ID + ".provider", file);
+                Intent intent = new Intent(Intent.ACTION_SEND).setType("image/png")
+                        .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                mActivity.runOnUiThread(() -> {
+                    if (!mActivity.isDestroyed() && !mActivity.isFinishing()) {
+                        mActivity.startActivity(Intent.createChooser(intent,
+                                mActivity.getString(com.lvonasek.arcore3dscanner.R.string.share_via)));
+                    }
+                });
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (IOException | IllegalArgumentException e) {
+            Log.w("Scanner", "Preview unavailable", e);
+        } finally {
+            pendingCapture.compareAndSet(request, null);
+        }
+    }
 
     public void enterVR(String filename) {
         mPrevious = mView;
@@ -272,10 +310,8 @@ public class CameraControl {
     }
 
     private float getMoveFactor() {
-        Display display = mActivity.getWindowManager().getDefaultDisplay();
-        Point size = new Point();
-        display.getSize(size);
-        return 2.0f / (size.x + size.y);
+        View surface = mActivity.getGLView();
+        return 2.0f / Math.max(1, surface.getWidth() + surface.getHeight());
     }
 
     public ViewMode getViewMode() {
@@ -367,48 +403,16 @@ public class CameraControl {
     }
 
     public void updateCapture(GL10 gl, GLESSurfaceView view) {
-
-        if (mMakeThumbnail != null) {
-            int size = Math.min(view.getWidth(), view.getHeight());
-            int x = (view.getWidth() - size) / 2;
-            int y = (view.getHeight() - size) / 2;
-            Bitmap bitmap = createBitmapFromGLSurface(x, y, size, size, gl);
-            if (bitmap != null) {
-                try {
-                    File temp = new File(AbstractActivity.getTempPath(), "thumb.png");
-                    FileOutputStream out = new FileOutputStream(temp);
-                    bitmap = Bitmap.createScaledBitmap(bitmap, 256, 256, false);
-                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, out);
-                    if (temp.renameTo(mMakeThumbnail)) {
-                        File thumb = new File(mMakeThumbnail.getParent(), "thumbnail.jpg");
-                        if (thumb.exists()) {
-                            thumb.delete();
-                        }
-                    }
-                } catch (Exception e) {
-                    e.printStackTrace();
-                }
-            }
-            if (mShareThumbnail) {
-                mShareThumbnail = false;
-                int w = view.getWidth();
-                int h = view.getHeight();
-                bitmap = createBitmapFromGLSurface(0, 0, w, h, gl);
-                if (bitmap != null) {
-                    try {
-                        File file = new File(AbstractActivity.getTempPath(), "3DLiveScanner.png");
-                        FileOutputStream out = new FileOutputStream(file);
-                        bitmap.compress(Bitmap.CompressFormat.PNG, 100, out);
-                        Intent intent = new Intent(Intent.ACTION_SEND);
-                        intent.setType("image/png");
-                        intent.putExtra(Intent.EXTRA_STREAM, FileProvider.getUriForFile(mActivity, BuildConfig.APPLICATION_ID + ".provider", file));
-                        mActivity.startActivity(Intent.createChooser(intent, mActivity.getString(com.lvonasek.arcore3dscanner.R.string.share_via)));
-                    } catch (Exception e) {
-                        e.printStackTrace();
-                    }
-                }
-            }
-            mMakeThumbnail = null;
+        Capture request = pendingCapture.getAndSet(null);
+        if (request == null) return;
+        try {
+            int w = view.getWidth(), h = view.getHeight();
+            if (w <= 0 || h <= 0) return;
+            int size = Math.min(w, h);
+            request.frame = request.share ? createBitmapFromGLSurface(0, 0, w, h, gl)
+                    : createBitmapFromGLSurface((w - size) / 2, (h - size) / 2, size, size, gl);
+        } finally {
+            request.ready.countDown();
         }
     }
 

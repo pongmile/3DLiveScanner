@@ -24,6 +24,12 @@ namespace oc {
 
         ~ARCoreService();
 
+        ArStatus Status() const { return google ? google->Status() : AR_SUCCESS; }
+
+        bool UsesSparsePoints() const {
+            return google ? (mode_ != GOOGLE_FACE && !google->HasDepth()) : mode_ == HUAWEI_SFM;
+        }
+
         void Clear(bool detach = true);
 
         void OnPause();
@@ -56,7 +62,7 @@ namespace oc {
 
         static std::vector<glm::mat4> GetPose(glm::mat4 projection, glm::mat4 view);
 
-        std::vector<glm::vec4> GetPointCloud(float maxDiff = INT_MAX);
+        std::vector<glm::vec4> GetPointCloud(float maxDiff = float(INT_MAX));
 
         float GetPoseDiff() { return last_diff; }
 

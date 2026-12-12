@@ -5,10 +5,11 @@ PROJECT_ROOT:= $(call my-dir)/../../../../..
 include $(CLEAR_VARS)
 LOCAL_MODULE           := lib3dscanner
 LOCAL_CFLAGS           := -DCERES_FOUND=1
-LOCAL_SHARED_LIBRARIES := arcore arengine opencv_imgcodecs opencv_features2d opencv_core tango_3d_reconstruction
-LOCAL_STATIC_LIBRARIES := jpeg-turbo png poisson
+LOCAL_SHARED_LIBRARIES := arcore arengine
+LOCAL_STATIC_LIBRARIES := opencv_imgcodecs opencv_features2d opencv_core jpeg-turbo png poisson
 
 LOCAL_C_INCLUDES := \
+                    $(PROJECT_ROOT)/third_party/tango_3d_reconstruction/include/ \
                     $(PROJECT_ROOT)/third_party/delaunay/ \
                     $(PROJECT_ROOT)/third_party/glm/ \
                     $(PROJECT_ROOT)/third_party/libjpeg-turbo/include/ \
@@ -46,8 +47,7 @@ LOCAL_SRC_FILES := ../../../../../common/arcore/arcore.cc \
                    app.cc \
                    renderer.cc
 
-LOCAL_LDLIBS    := -llog -lGLESv2 -L$(SYSROOT)/usr/lib -lz -landroid -lmediandk
-LOCAL_DISABLE_FATAL_LINKER_WARNINGS := true
+LOCAL_LDLIBS    := $(AR_SDK_DIR)/../link/tango.so -llog -lGLESv2 -lz -landroid -lmediandk
 
 
 include $(BUILD_SHARED_LIBRARY)
@@ -60,4 +60,3 @@ $(call import-module,libjpeg-turbo)
 $(call import-module,libpng)
 $(call import-module,opencv)
 $(call import-module,poisson)
-$(call import-module,tango_3d_reconstruction)

@@ -21,7 +21,7 @@ LOCAL_EXPORT_C_INCLUDES := $(LOCAL_PATH)/include
 ifneq ($(filter $(TARGET_ARCH_ABI), armeabi-v7a armeabi-v7a-hard),)
 LOCAL_SRC_FILES := jni/armeabi-v7a/libhuawei_arengine_ndk.so
 else ifeq ($(TARGET_ARCH_ABI),arm64-v8a)
-LOCAL_SRC_FILES := jni/arm64-v8a/libhuawei_arengine_ndk.so
+LOCAL_SRC_FILES := $(if $(AR_SDK_DIR),$(AR_SDK_DIR),$(LOCAL_PATH))/jni/arm64-v8a/libhuawei_arengine_ndk.so
 endif
 
 include $(PREBUILT_SHARED_LIBRARY)

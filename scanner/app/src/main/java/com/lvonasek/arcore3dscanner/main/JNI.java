@@ -23,7 +23,11 @@ public class JNI
                                                     boolean flashlight, int mode, boolean clearing, byte[] temp);
 
   // Setup the view port width and height.
-  public static native void onGlSurfaceChanged(int width, int height, boolean fullhd);
+  public static native void onGlSurfaceChanged(int width, int height, boolean fullhd, int rotation);
+
+  public static native int getARStatus();
+
+  public static native void onDestroy();
 
   // Main render loop.
   public static native boolean onGlSurfaceDrawFrame(boolean faceMode, float yaw, int viewMode, boolean anchors, boolean grid, boolean smooth);

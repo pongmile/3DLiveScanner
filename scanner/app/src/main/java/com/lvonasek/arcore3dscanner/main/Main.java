@@ -2,17 +2,13 @@ package com.lvonasek.arcore3dscanner.main;
 
 import android.app.ActivityManager;
 import android.app.AlertDialog;
-import android.app.Dialog;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.content.pm.ActivityInfo;
 import android.graphics.Color;
 import android.location.Location;
-import android.os.Build;
 import android.os.Bundle;
 import android.preference.PreferenceManager;
-import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.Display;
 import android.view.KeyEvent;
@@ -90,8 +86,11 @@ public class Main extends AbstractActivity implements View.OnClickListener,
   // AR Service connection.
   boolean mInitialised = false;
   boolean mARBinded = false;
-  boolean mIgnoreSaving = false;
-  boolean mInitialisedRecBar = false;
+  private volatile boolean processing;
+  private volatile boolean failed;
+  private int rotation = -1;
+  private int surfaceWidth, surfaceHeight;
+  private boolean fullHd;
   boolean mRestoreViewOnResume = false;
   long mLastClick = 0;
   float mLastClickX = 0;
@@ -159,18 +158,29 @@ public class Main extends AbstractActivity implements View.OnClickListener,
     boolean poiss = pref.getBoolean(getString(R.string.pref_poisson), false);
     dmax = Integer.parseInt(pref.getString(getString(R.string.pref_limit), "4"));
 
-    if (pref.getBoolean(getString(R.string.pref_gps), false)) {
+    if (!texturize && pref.getBoolean(getString(R.string.pref_gps), false)) {
       mGPS = new GPS();
       mGPS.start(this, 100);
     }
 
     if (texturize) {
       m3drRunning = false;
-      mIgnoreSaving = true;
     } else if (!isFaceModeOn(this)) {
       m3drRunning = true;
-      deleteRecursive(getTempPath());
-      getTempPath().mkdirs();
+      File scratch = getTempPath();
+      if (new File(scratch, "state.txt").length() > 0) {
+        File recovered = new File(getPath(false), "Recovered_" + System.currentTimeMillis() + Exporter.EXT_DATASET);
+        if (!scratch.renameTo(recovered)) {
+          showFailure(R.string.scan_failed);
+          return;
+        }
+      } else {
+        deleteRecursive(scratch);
+      }
+      if (!getTempPath().canWrite()) {
+        showFailure(R.string.scan_failed);
+        return;
+      }
     }
 
     int decimation = Integer.parseInt(pref.getString(getString(R.string.pref_decimation), "1"));
@@ -194,7 +204,9 @@ public class Main extends AbstractActivity implements View.OnClickListener,
     JNI.setTextureParams(decimation, texture_res, texture_max);
     if (!JNI.onARServiceConnected(this, res, dmin, dmax, noise, holes, poses, disto, offst,
                               flash, mode, clear, t.getBytes())) {
-      showAndroidBugDialog();
+      int status = JNI.getARStatus();
+      Log.e(TAG, "Session setup failed: " + status);
+      showFailure(status == 0 ? R.string.scan_failed : R.string.scan_unavailable);
       return;
     }
     JNI.onToggleButtonClicked(m3drRunning);
@@ -208,10 +220,10 @@ public class Main extends AbstractActivity implements View.OnClickListener,
 
     if (texturize) {
       String export = pref.getString(getString(com.lvonasek.arcore3dscanner.R.string.pref_mode), "realtime");
+      processing = true;
       Service.process(getString(R.string.postprocessing), Service.SERVICE_POSTPROCESS,
               Main.this, () -> {
-                mGLView.stop();
-                finish();
+                stopForProcessing();
 
                 JNI.motionTrackingMessages = false;
                 if (export.compareTo("exp_floorplan") == 0) {
@@ -236,8 +248,8 @@ public class Main extends AbstractActivity implements View.OnClickListener,
                     i = new File(mToPostprocess, "model" + Exporter.EXT_OBJ);
                     o = new File(mToPostprocess, System.currentTimeMillis() + Exporter.EXT_OBJ);
                     if (!JNI.save(i.getAbsolutePath().getBytes())) {
-                      Service.reset(Main.this);
-                      System.exit(0);
+                      Service.fail(Main.this);
+                      return;
                     }
                   }
                   JNI.texturize(i.getAbsolutePath().getBytes(), o.getAbsolutePath().getBytes(), poiss, analy);
@@ -254,6 +266,7 @@ public class Main extends AbstractActivity implements View.OnClickListener,
   protected void onCreate(Bundle savedInstanceState) {
     super.onCreate(savedInstanceState);
     setContentView(R.layout.activity_main);
+    registerBackHandler();
 
     // Setup UI elements and listeners.
     mHandMotionView = findViewById(R.id.ar_hand_layout);
@@ -370,7 +383,7 @@ public class Main extends AbstractActivity implements View.OnClickListener,
         setViewerMode(mToLoad);
       } catch (Exception e) {
         Log.e(TAG, "Unable to load " + filename);
-        e.printStackTrace();
+        showFailure(R.string.scan_failed);
       }
     }
     else {
@@ -449,7 +462,6 @@ public class Main extends AbstractActivity implements View.OnClickListener,
           @Override
           public void run() {
             save();
-            finish();
           }
         });
       }
@@ -489,8 +501,12 @@ public class Main extends AbstractActivity implements View.OnClickListener,
   protected void onResume() {
     super.onResume();
 
-    if (mRestoreViewOnResume)
+    if (mRestoreViewOnResume) {
       mCameraControl.restoreView();
+      mRestoreViewOnResume = false;
+    }
+    if (mGPS != null) mGPS.start(this, 100);
+    mGLView.setPaused(false);
 
     if (mCameraControl.isViewMode()) {
       if (mToLoad != null) {
@@ -500,7 +516,8 @@ public class Main extends AbstractActivity implements View.OnClickListener,
 
         new Thread(() -> {
           if (!JNI.load(file.getBytes())) {
-            showAndroidBugDialog();
+            showFailure(R.string.scan_failed);
+            return;
           };
           if (mOpenedFile.endsWith(Exporter.EXT_OBJ))
             mCameraControl.captureBitmap(false, mOpenedFile);
@@ -508,7 +525,6 @@ public class Main extends AbstractActivity implements View.OnClickListener,
           mInitialised = true;
         }).start();
       }
-      setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
     } else {
       CommonDialogs.setImmersive(getWindow());
       mIndicators = new Indicators(this);
@@ -516,22 +532,19 @@ public class Main extends AbstractActivity implements View.OnClickListener,
   }
 
   @Override
-  public void onBackPressed() {
+  protected void handleBack() {
+    if (processing) return;
     if (mARBinded && !isFaceModeOn(this)) {
       pauseScanning();
       if (JNI.getScanSize() > 0) {
-        CommonDialogs.confirmDialog(this, R.string.scan_discard, new Runnable() {
-          @Override
-          public void run() {
-            System.exit(0);
-          }
+        CommonDialogs.confirmDialog(this, R.string.scan_discard, () -> {
+          JNI.onClearButtonClicked();
+          finish();
         });
-      } else {
-        System.exit(0);
+        return;
       }
-    } else {
-      super.onBackPressed();
     }
+    finish();
   }
 
   private void pauseScanning() {
@@ -546,27 +559,27 @@ public class Main extends AbstractActivity implements View.OnClickListener,
 
   @Override
   protected void onPause() {
-    super.onPause();
-
-    //stop GPS
-    if (mGPS != null) {
-      mGPS.stop();
-    }
-
-    //do not do anything if returned from VR
-    if (mIgnoreSaving) {
-      mIgnoreSaving = false;
-    }
-
-    //pause scanning
-    else if (mARBinded && !isFaceModeOn(this)) {
-      m3drRunning = false;
-      JNI.onToggleButtonClicked(m3drRunning);
-      mToggleButton.setImageResource(m3drRunning ? R.drawable.ic_pause : R.drawable.ic_record);
+    mGLView.setPaused(true);
+    if (mGPS != null) mGPS.stop();
+    if (mARBinded && !processing && !failed) {
+      if (!isFaceModeOn(this)) pauseScanning();
       JNI.onPause();
-    } else {
-      System.exit(0);
     }
+    super.onPause();
+  }
+
+  @Override
+  protected void onDestroy() {
+    mGLView.stop();
+    if (mARBinded && !processing) JNI.onDestroy();
+    super.onDestroy();
+  }
+
+  private void stopForProcessing() {
+    mGLView.stop();
+    JNI.onPause();
+    JNI.onDestroy();
+    runOnUiThread(this::finish);
   }
 
   private Runnable onLongClick = () -> {
@@ -597,10 +610,9 @@ public class Main extends AbstractActivity implements View.OnClickListener,
     }
 
     //double click to zoom
-    Display d = getWindowManager().getDefaultDisplay();
     float move = 0;
-    move += Math.abs(mLastClickX - event.getX()) / (float)d.getWidth();
-    move += Math.abs(mLastClickY - event.getY()) / (float)d.getHeight();
+    move += Math.abs(mLastClickX - event.getX()) / (float)Math.max(1, v.getWidth());
+    move += Math.abs(mLastClickY - event.getY()) / (float)Math.max(1, v.getHeight());
     if (event.getAction() == MotionEvent.ACTION_DOWN) {
       if (System.currentTimeMillis() - mLastClick < 500) {
         mCameraControl.onDoubleClick(move);
@@ -670,9 +682,8 @@ public class Main extends AbstractActivity implements View.OnClickListener,
     if (!face && !floorplan && !pointcloud)
       mEditorButton.setVisibility(View.VISIBLE);
     mEditorButton.setOnClickListener(view -> {
-      Display display = getWindowManager().getDefaultDisplay();
       ViewGroup.LayoutParams lp = mLayoutView.getLayoutParams();
-      lp.width = Math.min(display.getWidth(), display.getHeight()) * 2 / 3;
+      lp.width = Math.min(mGLView.getWidth(), mGLView.getHeight()) * 2 / 3;
       mLayoutView.setLayoutParams(lp);
 
       mDistance.reset();
@@ -681,14 +692,12 @@ public class Main extends AbstractActivity implements View.OnClickListener,
       mEditorButton.setVisibility(View.GONE);
       mLayoutEditor.setVisibility(View.VISIBLE);
       getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
-      setOrientation(false, Main.this);
       mEditor.init(mEditorAction, mEditorMsg, mEditorSeek, mProgress, mEditorDeselect,Main.this);
     });
     if (!face && !floorplan && !pointcloud && Compatibility.isPlayStoreSupported(this))
       mCameraControl.getVRButton().setVisibility(View.VISIBLE);
     mCameraControl.getVRButton().setOnClickListener(view -> {
       mDistance.reset();
-      mIgnoreSaving = true;
       mRestoreViewOnResume = true;
       mCameraControl.enterVR(filename);
     });
@@ -720,7 +729,6 @@ public class Main extends AbstractActivity implements View.OnClickListener,
               mProgress.setVisibility(View.VISIBLE);
               mEditorButton.setVisibility(View.GONE);
               mThumbnailButton.setVisibility(View.GONE);
-              mIgnoreSaving = true;
               new Thread(() -> {
                 File folder = new File(mOpenedFile).getParentFile();
                 if ((folder == null) || (folder.getAbsolutePath().length() <= getPath(false).length())) {
@@ -745,6 +753,7 @@ public class Main extends AbstractActivity implements View.OnClickListener,
               mEditorButton.setVisibility(View.GONE);
               mThumbnailButton.setVisibility(View.GONE);
               mRecording = true;
+              Recorder.setCustomRoot(getTempPath());
               Recorder.setVideoDownscale(1280);
               Recorder.setVideoFPS(30);
               Recorder.startCapturingVideo(Main.this, false);
@@ -761,7 +770,6 @@ public class Main extends AbstractActivity implements View.OnClickListener,
     mProgress.setVisibility(View.VISIBLE);
     mThumbnailButton.setVisibility(View.GONE);
     new Thread(() -> {
-      mIgnoreSaving = true;
       mCameraControl.captureBitmap(true, mOpenedFile);
       runOnUiThread(() -> {
         mProgress.setVisibility(View.GONE);
@@ -773,13 +781,17 @@ public class Main extends AbstractActivity implements View.OnClickListener,
   @Override
   public synchronized void onDrawFrame(GL10 gl) {
     boolean texturize = (mToPostprocess != null) || (Math.abs(Service.getRunning(this)) == Service.SERVICE_SAVE);
-    if (texturize) {
-      return;
-    }
+    if (texturize || failed || processing) return;
+    updateGeometry(false);
 
     boolean face = mCameraControl.getViewMode() == CameraControl.ViewMode.FACE;
     boolean grid = mShowGrid && !face && !mRecording;
-    if (JNI.onGlSurfaceDrawFrame(face, Compass.getValue(), mViewCamera, mAnchors, grid, !mRecording)) {
+    boolean tracked = JNI.onGlSurfaceDrawFrame(face, Compass.getValue(), mViewCamera, mAnchors, grid, !mRecording);
+    if (mARBinded && JNI.getARStatus() < 0) {
+      showFailure(R.string.scan_unavailable);
+      return;
+    }
+    if (tracked) {
       runOnUiThread(() -> mHandMotionView.setVisibility(View.GONE));
     }
     if (JNI.didARjump()) {
@@ -800,7 +812,6 @@ public class Main extends AbstractActivity implements View.OnClickListener,
             mProgress.setVisibility(View.GONE);
             mEditorButton.setVisibility(View.VISIBLE);
             mThumbnailButton.setVisibility(View.VISIBLE);
-            mIgnoreSaving = true;
 
             File file = Recorder.getVideoFile();
             if (file != null) {
@@ -826,7 +837,7 @@ public class Main extends AbstractActivity implements View.OnClickListener,
   public void onSurfaceCreated(GL10 gl10, EGLConfig eglConfig) {
     if(!mCameraControl.isViewMode() && !mInitialised && !mARBinded) {
       bindAR();
-      mARBinded = true;
+      mARBinded = mInitialised;
     }
   }
 
@@ -836,26 +847,26 @@ public class Main extends AbstractActivity implements View.OnClickListener,
     boolean poses = pref.getBoolean(getString(R.string.pref_slow), false);
     boolean fullhd = pref.getBoolean(getString(R.string.pref_fullhd), false) || isFaceModeOn(this) || poses;
     mShowGrid = pref.getBoolean(getString(R.string.pref_grid), true);
-    JNI.onGlSurfaceChanged(width, height, fullhd);
+    surfaceWidth = width;
+    surfaceHeight = height;
+    fullHd = fullhd;
+    updateGeometry(true);
+  }
 
-    //setup record bar
-    if (!mInitialisedRecBar) {
-      mInitialisedRecBar = true;
-      DisplayMetrics displayMetrics = new DisplayMetrics();
-      getWindowManager().getDefaultDisplay().getMetrics(displayMetrics);
-      if (height != displayMetrics.heightPixels) {
-        runOnUiThread(() -> {
-          mLayoutRec.setMinimumHeight((int) (getNavigationBarHeight() + convertDpToPx(45 + 4)));
-          mLayoutUndo.setMinimumHeight((int) (getNavigationBarHeight() + convertDpToPx(45 + 4)));
-        });
-      }
+  private void updateGeometry(boolean resized) {
+    Display display = mGLView.getDisplay();
+    if (display == null || surfaceWidth <= 0 || surfaceHeight <= 0 || failed) return;
+    int current = display.getRotation();
+    if (resized || rotation != current) {
+      rotation = current;
+      JNI.onGlSurfaceChanged(surfaceWidth, surfaceHeight, fullHd, current);
     }
   }
 
   private void save()
   {
     //save GPS coordinate
-    if (mGPS != null) {
+    if (mGPS != null && mGPS.getLastLocation() != null) {
       mGPS.stop();
       Location gps = mGPS.getLastLocation();
       try {
@@ -876,65 +887,44 @@ public class Main extends AbstractActivity implements View.OnClickListener,
       File input = new File(getTempPath(), "model" + Exporter.EXT_OBJ);
       if (JNI.save(input.getAbsolutePath().getBytes()))
         Service.forceState(this,getTempPath().getAbsolutePath() + "/" + input.getName(), Service.SERVICE_POSTPROCESS);
-      System.exit(0);
+      else
+        Service.fail(this);
+      return;
     }
-    //save dataset
-    else if (isPostProcessLaterOn(this)) {
-      Service.process(getString(R.string.saving), Service.SERVICE_SAVE, this, () -> {
-        JNI.onToggleButtonClicked(false);
-        mGLView.stop();
-        finish();
-        Date date = new Date() ;
-        SimpleDateFormat dateFormat = new SimpleDateFormat("yyyyMMdd_HHmmss");
-        final String filename = dateFormat.format(date);
-        File input = new File(getTempPath(), "model" + Exporter.EXT_OBJ);
-        if (JNI.save(input.getAbsolutePath().getBytes())) {
-          File dataset = new File(getPath(false), filename + Exporter.EXT_DATASET);
-          if (getTempPath().renameTo(dataset)) {
-            Log.d(TAG, "Datased saved");
-            for (File file : dataset.listFiles()) {
-              if (file.getAbsolutePath().endsWith(".bin")) {
-                if (file.delete()) {
-                  Log.d(TAG, file + " deleted");
-                }
-              }
-            }
-          }
+    processing = true;
+    Service.process(getString(R.string.saving), Service.SERVICE_SAVE, this, () -> {
+      stopForProcessing();
+      File input = new File(getTempPath(), "model" + Exporter.EXT_OBJ);
+      if (!JNI.save(input.getAbsolutePath().getBytes())) {
+        Service.fail(this);
+      } else if (isPostProcessLaterOn(this)) {
+        String name = new SimpleDateFormat("yyyyMMdd_HHmmss_SSS", java.util.Locale.US).format(new Date());
+        File dataset = new File(getPath(false), name + Exporter.EXT_DATASET);
+        if (!getTempPath().renameTo(dataset)) {
+          Service.fail(this);
+          return;
         }
-        Service.reset(Main.this);
-        System.exit(0);
-      });
-    }
-    //save obj
-    else {
-      Service.process(getString(R.string.saving), Service.SERVICE_SAVE, this, () -> {
-        JNI.onToggleButtonClicked(false);
-        mGLView.stop();
-        finish();
-        File input = new File(getTempPath(), "model" + Exporter.EXT_OBJ);
-        if (JNI.save(input.getAbsolutePath().getBytes())) {
-          Service.finish(input.getAbsolutePath());
-        } else {
-          Service.reset(Main.this);
-          System.exit(0);
-        }
-      });
-    }
+        File[] cache = dataset.listFiles((dir, file) -> file.endsWith(".bin"));
+        if (cache != null)
+          for (File file : cache) file.delete();
+        Service.reset(this);
+      } else {
+        Service.finish(input.getAbsolutePath());
+      }
+    });
   }
 
-  private void showAndroidBugDialog() {
+  private void showFailure(int message) {
+    failed = true;
     runOnUiThread(() -> {
-      if (Build.VERSION.SDK_INT >= 30) {
-        AlertDialog.Builder dialog = new AlertDialog.Builder(Main.this);
-        dialog.setTitle(R.string.app_name);
-        dialog.setMessage(R.string.storage_bug);
-        dialog.setPositiveButton(R.string.resolve_manually, (dialog1, which) -> openURL(this, "https://lvonasek.github.io/androidbug.html"));
-        dialog.setNegativeButton(android.R.string.cancel, null);
-        Dialog d = dialog.create();
-        d.getWindow().setBackgroundDrawable(getDrawable(R.drawable.background_dialog));
-        d.setOnDismissListener(dialog12 -> System.exit(0));
-        d.show();
-      }
+      if (isFinishing() || isDestroyed()) return;
+      if (Service.getRunning(this) == -Service.SERVICE_SAVE) Service.reset(this);
+      new AlertDialog.Builder(this)
+          .setTitle(R.string.app_name)
+          .setMessage(message)
+          .setPositiveButton(android.R.string.ok, null)
+          .setOnDismissListener(dialog -> finish())
+          .show();
     });
   }
 }

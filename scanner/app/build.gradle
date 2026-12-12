@@ -1,79 +1,98 @@
-apply plugin: 'com.android.application'
+plugins {
+    id 'com.android.application'
+}
 
-configurations { natives }
-def arcore_libpath = "../../arcore"
+def arcoreVersion = '1.58.0'
+def arEngineVersion = '3.5.0.1'
+def nativeDir = layout.buildDirectory.dir('ar-sdk')
+configurations {
+    arSdk {
+        canBeConsumed = false
+        transitive = false
+    }
+}
 
 android {
-    compileSdk = 33
+    namespace 'com.lvonasek.arcore3dscanner'
+    compileSdk 36
+    ndkVersion '28.2.13676358'
+
     defaultConfig {
-        applicationId = "com.lvonasek.arcore3dscanner"
-        namespace ="com.lvonasek.arcore3dscanner"
-        minSdkVersion 24
-        targetSdkVersion 33
-        manifestPlaceholders = ['appAuthRedirectScheme': 'https://lvonasek.github.io/redirect.html']
-        multiDexEnabled true
-        ndk {
-            abiFilters 'arm64-v8a'
+        applicationId 'com.lvonasek.arcore3dscanner.modern'
+        minSdk 24
+        targetSdk 36
+        versionCode 300000
+        versionName '3.0.0'
+        ndk { abiFilters 'arm64-v8a' }
+        externalNativeBuild {
+            ndkBuild {
+                arguments 'APP_ABI=arm64-v8a', 'APP_SHORT_COMMANDS=true',
+                        'AR_SDK_DIR=' + nativeDir.get().asFile.absolutePath.replace('\\', '/')
+            }
         }
     }
-    buildFeatures {
-            buildConfig true
-        }
-
+    buildFeatures { buildConfig true }
     externalNativeBuild {
-        ndkBuild {
-            path 'src/main/jni/Android.mk'
-        }
+        ndkBuild { path file('src/main/jni/Android.mk') }
     }
     buildTypes {
         release {
             minifyEnabled true
             shrinkResources true
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), '../proguard-rules.pro'
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), '../proguard-rules.pro'
         }
     }
     compileOptions {
-        sourceCompatibility JavaVersion.VERSION_1_8
-        targetCompatibility JavaVersion.VERSION_1_8
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
     }
-
     sourceSets {
-        main.java.srcDirs += '../../common/ar/'
-        main.java.srcDirs += '../../common/record/'
-        main.java.srcDirs += '../../common/utils/'
+        main.java.srcDirs += ['../../common/ar', '../../common/record', '../../common/utils']
+        main.jniLibs.srcDir '../../third_party/tango_3d_reconstruction/lib'
     }
+    packaging { jniLibs.keepDebugSymbols += '**/libtango_3d_reconstruction.so' }
 }
 
 dependencies {
-    implementation 'com.squareup.retrofit2:retrofit:2.9.0'
-    implementation 'com.squareup.retrofit2:converter-gson:2.9.0'
-    implementation 'com.squareup.retrofit2:converter-scalars:2.9.0'
-    implementation 'com.google.ar:core:1.31.0'
-    natives 'com.google.ar:core:1.31.0'
-    implementation 'com.huawei.hms:arenginesdk:3.5.0.1'
+    implementation 'androidx.core:core:1.17.0'
+    implementation 'com.squareup.retrofit2:retrofit:3.0.0'
+    implementation 'com.squareup.retrofit2:converter-gson:3.0.0'
+    implementation 'com.squareup.retrofit2:converter-scalars:3.0.0'
+    implementation "com.google.ar:core:$arcoreVersion"
+    arSdk "com.google.ar:core:$arcoreVersion@aar"
+    implementation "com.huawei.hms:arenginesdk:$arEngineVersion"
+    arSdk "com.huawei.hms:arenginesdk:$arEngineVersion@aar"
     implementation files('src/main/libs/sdk-base-1.190.0.aar')
-    implementation 'net.openid:appauth:0.11.1'
-
-    implementation 'org.jcodec:jcodec:0.2.3'
-    implementation 'org.jcodec:jcodec-android:0.2.3'
+    implementation 'org.jcodec:jcodec:0.2.5'
+    implementation 'org.jcodec:jcodec-android:0.2.5'
+    testImplementation 'junit:junit:4.13.2'
 }
 
-task extractNativeLibraries() {
-    // Always extract, this insures the native libs are updated if the version changes.
-    outputs.upToDateWhen { false }
-    doFirst {
-        configurations.natives.files.each { f ->
-            copy {
-                from zipTree(f)
-                into arcore_libpath
-                include "jni/**/*"
-            }
-        }
-    }
+// Link against the same binaries Gradle packages. Never overwrite the legacy SDK in the checkout.
+def extractArSdk = tasks.register('extractArSdk', Sync) {
+    from { configurations.arSdk.collect { zipTree(it) } }
+    include 'jni/arm64-v8a/libarcore_sdk_c.so', 'jni/arm64-v8a/libhuawei_arengine_ndk.so'
+    into nativeDir
 }
 
-tasks.whenTaskAdded {
-    task-> if (task.name.contains("external") && !task.name.contains("Clean")) {
-        task.dependsOn(extractNativeLibraries)
+// Tango predates modern LLD and has local symbols in its global symbol table.
+// Use its exported interface only for linking. Package the original implementation unchanged.
+def tango = file('../../third_party/tango_3d_reconstruction/lib/arm64-v8a/libtango_3d_reconstruction.so')
+def tangoInterface = layout.buildDirectory.file('link/tango.so')
+def makeTangoInterface = tasks.register('makeTangoInterface', Exec) {
+    inputs.file tango
+    outputs.file tangoInterface
+    def ndk = androidComponents.sdkComponents.ndkDirectory.get().asFile
+    def tool = fileTree(new File(ndk, 'toolchains/llvm/prebuilt')) {
+        include '*/bin/llvm-ifs', '*/bin/llvm-ifs.exe'
+    }.singleFile
+    commandLine tool, '--input-format=ELF', '--strip-needed', '--strip-undefined',
+            "--output-elf=${tangoInterface.get().asFile}", tango
+    doFirst { tangoInterface.get().asFile.parentFile.mkdirs() }
+}
+
+tasks.configureEach {
+    if (name.startsWith('configureNdkBuild') || name.startsWith('buildNdkBuild') || name == 'preBuild') {
+        dependsOn extractArSdk, makeTangoInterface
     }
 }

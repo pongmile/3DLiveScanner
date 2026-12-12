@@ -7,9 +7,11 @@ import android.preference.ListPreference;
 import android.preference.Preference;
 import android.preference.PreferenceActivity;
 import android.preference.PreferenceScreen;
-import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
+
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 
 import com.lvonasek.arcore3dscanner.R;
 
@@ -17,7 +19,6 @@ public class Settings extends PreferenceActivity {
   @Override
   public void onCreate(Bundle savedInstanceState) {
     super.onCreate(savedInstanceState);
-    setTheme(android.R.style.Theme_Material_NoActionBar_Fullscreen);
     overridePendingTransition(android.R.anim.slide_in_left, android.R.anim.fade_out);
     addPreferencesFromResource(R.xml.settings);
   }
@@ -86,17 +87,15 @@ public class Settings extends PreferenceActivity {
   }
 
   protected void setStyle(Window window) {
-    int lFlags = window.getDecorView().getSystemUiVisibility();
     window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     window.setBackgroundDrawable(getDrawable(com.lvonasek.arcore3dscanner.R.drawable.background_settings));
     window.setStatusBarColor(getStatusBarColor());
     window.setNavigationBarColor(getNavigationBarColor());
-    if (Color.red(getStatusBarColor()) > 128)
-      window.getDecorView().setSystemUiVisibility(lFlags | View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
-    else
-      window.getDecorView().setSystemUiVisibility(lFlags & ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
-    AbstractActivity.setOrientation(true, this);
+    WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, window.getDecorView());
+    controller.setAppearanceLightStatusBars(Color.red(getStatusBarColor()) > 128);
+    controller.setAppearanceLightNavigationBars(Color.red(getNavigationBarColor()) > 128);
+    AbstractActivity.applyInsets(window);
   }
 
   protected Preference.OnPreferenceClickListener fixBackground = preference -> {

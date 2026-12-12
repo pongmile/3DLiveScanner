@@ -1,51 +1,36 @@
-<?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:orientation="vertical" android:layout_width="match_parent"
-    android:layout_height="match_parent">
+    android:orientation="vertical"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:padding="16dp">
 
     <TextView
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="center_horizontal"
-        android:padding="10dp"
-        android:text="@string/app_name"
-        android:textSize="20sp"
-        android:textStyle="bold"/>
+        style="@style/ScanHeading"
+        android:text="@string/rename_model"
+        android:labelFor="@+id/filename" />
 
-    <View
+    <EditText
+        android:id="@id/filename"
         android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:background="@android:color/white"/>
+        android:layout_height="wrap_content"
+        android:minHeight="48dp"
+        android:inputType="text"
+        android:hint="@string/enter_filename"
+        android:singleLine="true" />
 
     <TextView
         android:id="@+id/path"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:paddingLeft="10dp"
-        android:paddingTop="10dp"/>
+        android:ellipsize="middle"
+        android:maxLines="1"
+        android:textColor="@color/subtle"
+        android:paddingTop="8dp"
+        android:paddingBottom="8dp" />
 
-    <LinearLayout
+    <ListView
+        android:id="@+id/list"
         android:layout_width="match_parent"
-        android:layout_height="200dp">
-
-        <ListView
-            android:id="@+id/list"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"/>
-    </LinearLayout>
-
-    <TextView
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="@string/enter_filename"
-        android:paddingStart="10dp"
-        android:paddingTop="10dp"/>
-
-    <EditText
-        android:id="@+id/filename"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginLeft="10dp"
-        android:layout_marginRight="10dp" />
-
+        android:layout_height="200dp"
+        android:layout_weight="1" />
 </LinearLayout>

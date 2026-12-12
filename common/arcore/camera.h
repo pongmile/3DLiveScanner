@@ -36,6 +36,11 @@ namespace oc {
 
         enum NightVisionScheme {WHITE2RED, WHITE2BLUE, GREEN, BW};
 
+        ARCoreCamera() = default;
+        ARCoreCamera(const ARCoreCamera&) = delete;
+        ARCoreCamera& operator=(const ARCoreCamera&) = delete;
+        ~ARCoreCamera();
+
         void InitializeGlContent();
 
         unsigned char Convert(int depth, int index);
@@ -61,8 +66,8 @@ namespace oc {
 
         void Draw(Effect effect, int w, int h);
 
-        GLSL *shader_program_;
-        GLuint texture_id_;
+        GLSL *shader_program_ = nullptr;
+        GLuint texture_id_ = 0;
 
         GLuint attribute_vertices_;
         GLuint attribute_uvs_;

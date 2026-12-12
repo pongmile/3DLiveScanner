@@ -13,3 +13,10 @@
 *local.properties
 arcore/jni/x86
 arcore/jni/x86_64
+!.github/
+!.github/workflows/
+*.jks
+*.keystore
+*.p12
+*.idsig
+__pycache__/

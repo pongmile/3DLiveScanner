@@ -1,126 +1,108 @@
 package com.lvonasek.arcore3dscanner.main;
 
-import android.app.Activity;
 import android.app.ActivityManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.graphics.Color;
 import android.os.BatteryManager;
+import android.text.TextUtils;
 import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import com.lvonasek.arcore3dscanner.R;
 import com.lvonasek.arcore3dscanner.ui.AbstractActivity;
 
-public class Indicators implements Runnable {
+public final class Indicators implements Runnable {
+    private static final int[] BATTERIES = {
+            R.drawable.ic_battery_0, R.drawable.ic_battery_20, R.drawable.ic_battery_40,
+            R.drawable.ic_battery_60, R.drawable.ic_battery_80, R.drawable.ic_battery_100
+    };
 
-    private ActivityManager mActivityManager;
-    private ActivityManager.MemoryInfo mMemoryInfo;
-    private AbstractActivity mMain;
-    private String mOverrideMessage;
-    private boolean mRunning;
-
-    private LinearLayout mLayoutInfo;
-    private TextView mInfoLeft;
-    private TextView mInfoRight;
-    private TextView mInfoLog;
-    private View mBattery;
+    private final ActivityManager activityManager;
+    private final ActivityManager.MemoryInfo memoryInfo = new ActivityManager.MemoryInfo();
+    private final AbstractActivity main;
+    private final LinearLayout layout;
+    private final TextView memory;
+    private final TextView battery;
+    private final TextView log;
+    private final View icon;
+    private String overrideMessage;
 
     public Indicators(AbstractActivity main) {
-        mMain = main;
-        mOverrideMessage = null;
-        mRunning = true;
+        this.main = main;
+        layout = main.findViewById(R.id.layout_info);
+        memory = main.findViewById(R.id.info_left);
+        battery = main.findViewById(R.id.info_right);
+        log = main.findViewById(R.id.infolog);
+        icon = main.findViewById(R.id.info_battery);
+        activityManager = main.getSystemService(ActivityManager.class);
 
-        mLayoutInfo = main.findViewById(com.lvonasek.arcore3dscanner.R.id.layout_info);
-        mInfoLeft = main.findViewById(com.lvonasek.arcore3dscanner.R.id.info_left);
-        mInfoRight = main.findViewById(com.lvonasek.arcore3dscanner.R.id.info_right);
-        mInfoLog = main.findViewById(com.lvonasek.arcore3dscanner.R.id.infolog);
-        mBattery = main.findViewById(com.lvonasek.arcore3dscanner.R.id.info_battery);
-        mInfoLog = main.findViewById(com.lvonasek.arcore3dscanner.R.id.infolog);
-
-        mActivityManager = (ActivityManager) main.getSystemService(Activity.ACTIVITY_SERVICE);
-        mMemoryInfo = new ActivityManager.MemoryInfo();
-        mLayoutInfo.setVisibility(View.VISIBLE);
-        new Thread(this).start();
+        // Main recreates the indicators on resume, even when its view hierarchy survives.
+        Indicators previous = (Indicators) layout.getTag(R.id.layout_info);
+        if (previous != null) {
+            previous.disable();
+        }
+        layout.setTag(R.id.layout_info, this);
+        layout.setVisibility(View.VISIBLE);
+        layout.postDelayed(this, 1000);
     }
 
     public void disable() {
-        mLayoutInfo.setVisibility(View.GONE);
-        mRunning = false;
+        layout.removeCallbacks(this);
+        layout.setTag(R.id.layout_info, null);
+        layout.setVisibility(View.GONE);
+        log.setVisibility(View.GONE);
     }
 
     public void setOverrideMessage(String message) {
-        mOverrideMessage = message;
+        overrideMessage = message;
         updateText("");
     }
 
     public static int getBatteryPercentage(Context context) {
-        IntentFilter iFilter = new IntentFilter(Intent.ACTION_BATTERY_CHANGED);
-        Intent batteryStatus = context.registerReceiver(null, iFilter);
-        int level = batteryStatus != null ? batteryStatus.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) : -1;
-        int scale = batteryStatus != null ? batteryStatus.getIntExtra(BatteryManager.EXTRA_SCALE, -1) : -1;
-        float batteryPct = level / (float) scale;
-        return (int) (batteryPct * 100);
+        IntentFilter filter = new IntentFilter(Intent.ACTION_BATTERY_CHANGED);
+        Intent status = context.registerReceiver(null, filter);
+        if (status == null) {
+            return -1;
+        }
+        int level = status.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+        int scale = status.getIntExtra(BatteryManager.EXTRA_SCALE, -1);
+        return level < 0 || scale <= 0 ? -1 : Math.min(100, Math.round(100f * level / scale));
     }
 
-
     @Override
-    public void run()
-    {
-        while (mRunning) {
-            try
-            {
-                Thread.sleep(1000);
-            } catch (InterruptedException e)
-            {
-                e.printStackTrace();
-            }
-            mMain.runOnUiThread(() -> {
-                //memory info
-                mActivityManager.getMemoryInfo(mMemoryInfo);
-                long freeMBs = mMemoryInfo.availMem / 1048576L;
-                mInfoLeft.setText(freeMBs + " MB");
-
-                //warning
-                if (freeMBs < 400)
-                    mInfoLeft.setTextColor(Color.RED);
-                else
-                    mInfoLeft.setTextColor(Color.WHITE);
-
-                //battery state
-                int bat = getBatteryPercentage(mMain);
-                mInfoRight.setText(bat + "%");
-                int icon = com.lvonasek.arcore3dscanner.R.drawable.ic_battery_0;
-                if (bat > 10)
-                    icon = com.lvonasek.arcore3dscanner.R.drawable.ic_battery_20;
-                if (bat > 30)
-                    icon = com.lvonasek.arcore3dscanner.R.drawable.ic_battery_40;
-                if (bat > 50)
-                    icon = com.lvonasek.arcore3dscanner.R.drawable.ic_battery_60;
-                if (bat > 70)
-                    icon = com.lvonasek.arcore3dscanner.R.drawable.ic_battery_80;
-                if (bat > 90)
-                    icon = com.lvonasek.arcore3dscanner.R.drawable.ic_battery_100;
-                mBattery.setBackgroundResource(icon);
-
-                //warning
-                if (bat < 15)
-                    mInfoRight.setTextColor(Color.RED);
-                else
-                    mInfoRight.setTextColor(Color.WHITE);
-
-                //update info about AR
-                updateText(JNI.getEvent(mMain.getResources()));
-            });
+    public void run() {
+        if (!layout.isAttachedToWindow() || main.isDestroyed() || main.isFinishing()
+                || layout.getTag(R.id.layout_info) != this) {
+            return;
         }
+        if (layout.isShown() && layout.getWindowVisibility() == View.VISIBLE) {
+            activityManager.getMemoryInfo(memoryInfo);
+            long free = memoryInfo.availMem / 1048576L;
+            memory.setText(free + " MB");
+            memory.setContentDescription(main.getString(R.string.memory_available, free));
+            memory.setTextColor(main.getColor(free < 400 ? R.color.warning_text : R.color.ink));
+
+            int percent = getBatteryPercentage(main);
+            battery.setVisibility(percent < 0 ? View.GONE : View.VISIBLE);
+            icon.setVisibility(battery.getVisibility());
+            if (percent >= 0) {
+                battery.setText(percent + "%");
+                battery.setContentDescription(main.getString(R.string.battery_percent, percent));
+                battery.setTextColor(main.getColor(percent < 15 ? R.color.warning_text : R.color.ink));
+                icon.setBackgroundResource(BATTERIES[(percent + 9) / 20]);
+            }
+            updateText(JNI.getEvent(main.getResources()));
+        }
+        layout.postDelayed(this, 1000);
     }
 
     private void updateText(String text) {
-        if (mOverrideMessage != null) {
-            text = mOverrideMessage;
+        String message = overrideMessage == null ? text : overrideMessage;
+        log.setVisibility(TextUtils.isEmpty(message) ? View.GONE : View.VISIBLE);
+        if (!TextUtils.equals(log.getText(), message)) {
+            log.setText(message);
         }
-        mInfoLog.setVisibility(text.length() > 0 ? View.VISIBLE : View.GONE);
-        mInfoLog.setText(text);
     }
 }

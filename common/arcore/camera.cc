@@ -7,8 +7,10 @@ namespace oc {
 
     bool operator<(const id3d& lhs, const id3d& rhs)
     {
-        return lhs.x < rhs.x ||
-               (lhs.x == rhs.x && (lhs.y < rhs.y || (lhs.y == rhs.y && lhs.z < rhs.z)));
+        if (lhs.layer != rhs.layer) return lhs.layer < rhs.layer;
+        if (lhs.x != rhs.x) return lhs.x < rhs.x;
+        if (lhs.y != rhs.y) return lhs.y < rhs.y;
+        return lhs.z < rhs.z;
     }
 
     float Diff(id3d a, id3d b) {
@@ -71,7 +73,18 @@ namespace oc {
 
     }  // namespace
 
+    ARCoreCamera::~ARCoreCamera() {
+        if (texture_id_) glDeleteTextures(1, &texture_id_);
+        delete shader_program_;
+    }
+
     void ARCoreCamera::InitializeGlContent() {
+        if (shader_program_ && glIsProgram(shader_program_->GetId()) && glIsTexture(texture_id_)) {
+            uvs_initialized_ = false;
+            return;
+        }
+        delete shader_program_;
+        uvs_initialized_ = false;
         std::string ext = "#extension GL_OES_EGL_image_external : require\n";
         std::string uniform = "uniform samplerExternalOES texture;\n";
         shader_program_ = new GLSL(kVertexShader, uniform + kFragmentShader, ext);
@@ -123,7 +136,10 @@ namespace oc {
         int32_t geometry_changed = 0;
         ArFrame_getDisplayGeometryChanged(session, frame, &geometry_changed);
         if (geometry_changed != 0 || !uvs_initialized_) {
-            ArFrame_transformDisplayUvCoords(session, frame, 8, kUvs, transformed_uvs_);
+            constexpr float ndc[] = {-1, -1, 1, -1, -1, 1, 1, 1};
+            ArFrame_transformCoordinates2d(session, frame,
+                AR_COORDINATES_2D_OPENGL_NORMALIZED_DEVICE_COORDINATES, 4, ndc,
+                AR_COORDINATES_2D_TEXTURE_NORMALIZED, transformed_uvs_);
             minX = 9999;
             minY = 9999;
             maxX =-9999;
@@ -160,11 +176,9 @@ namespace oc {
         shader_program_->UniformFloat("u_texture_b", correction[2]);
         shader_program_->UniformFloat("u_effect", (int)effect);
 
-        if (effect != DEPTH) {
-            glActiveTexture(GL_TEXTURE1);
-            glBindTexture(GL_TEXTURE_EXTERNAL_OES, texture_id_);
-            shader_program_->UniformInt("texture", 1);
-        }
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_EXTERNAL_OES, texture_id_);
+        shader_program_->UniformInt("texture", 1);
 
         glEnableVertexAttribArray(attribute_vertices_);
         glVertexAttribPointer(attribute_vertices_, 3, GL_FLOAT, GL_FALSE, 0, kVertices);
