@@ -22,15 +22,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
           cache: gradle
       - name: Install pinned SDK components
         run: |
-          yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'build-tools;35.0.0' 'ndk;28.2.13676358'
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" 'platforms;android-36' 'build-tools;36.0.0' 'build-tools;35.0.0' 'ndk;28.2.13676358'
       - name: Test ARCore depth selection and image buffers
         run: |
           for test in tests/native/*_test.cc; do
@@ -70,8 +71,9 @@ jobs:
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           tools="$ANDROID_HOME/build-tools/36.0.0"
           if [[ ! -x "$tools/apksigner" ]]; then
-            yes | sdkmanager --licenses >/dev/null || true
-            sdkmanager 'build-tools;36.0.0'
+            SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+            yes | "$SDKMANAGER" --licenses >/dev/null || true
+            "$SDKMANAGER" 'build-tools;36.0.0'
           fi
           "$tools/aapt" dump badging app-release-unsigned.apk > "$RUNNER_TEMP/badging"
           grep -F "package: name='com.lvonasek.arcore3dscanner.modern'" "$RUNNER_TEMP/badging"
