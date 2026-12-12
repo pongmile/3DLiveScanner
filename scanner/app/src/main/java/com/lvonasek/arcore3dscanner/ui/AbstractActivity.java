@@ -63,6 +63,7 @@ public abstract class AbstractActivity extends Activity {
   static void applyInsets(Window window) {
     WindowCompat.setDecorFitsSystemWindows(window, false);
     View content = window.findViewById(android.R.id.content);
+    if (content == null) return;
     ViewCompat.setOnApplyWindowInsetsListener(content, (view, insets) -> {
       Insets safe = insets.getInsets(WindowInsetsCompat.Type.systemBars()
           | WindowInsetsCompat.Type.displayCutout() | WindowInsetsCompat.Type.ime());
@@ -167,8 +168,8 @@ public abstract class AbstractActivity extends Activity {
   public static float getResolution(Context context)
   {
     SharedPreferences pref = PreferenceManager.getDefaultSharedPreferences(context);
-    String value = pref.getString(context.getString(com.lvonasek.arcore3dscanner.R.string.pref_resolution), "0.04");
-    if (value.compareTo("0") == 0) value = "0.04";
+    String value = pref.getString(context.getString(com.lvonasek.arcore3dscanner.R.string.pref_resolution), ScanPreset.DEFAULT_RESOLUTION);
+    if (value == null || value.compareTo("0") == 0) value = ScanPreset.DEFAULT_RESOLUTION;
     return Float.parseFloat(value);
   }
 

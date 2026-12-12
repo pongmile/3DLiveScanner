@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <sstream>
 #include <arcore/service.h>
@@ -63,7 +65,7 @@ namespace oc {
             reconstruction.tracked = reconstruction.jumped = reconstruction.photo_mode = false;
             reconstruction.t3dr_is_running_ = false;
         }
-        reconstruction.start = clock();
+        reconstruction.start = std::chrono::steady_clock::now();
         oriented = false;
         ar = new ARCoreService(env, context, (ARCoreService::Mode)mode, flashlight);
         ar_status = ar->Status();
@@ -71,8 +73,12 @@ namespace oc {
             LOGE("AR session initialization failed: %d", ar_status.load());
             delete ar;
             ar = nullptr;
+            depth_mode = 0;
+            point_count = 0;
             return false;
         }
+        depth_mode = ar->GetDepthModeCode();
+        point_count = 0;
         ar->SetOffset(offset ? (float) fabs(res) : 0);
         ar->SetResolution((float)fabs(res));
         reconstruction.Setup(res, dmin, dmax, noise, holesFilling || ar->UsesSparsePoints(),
@@ -86,6 +92,8 @@ namespace oc {
         } else {
             delete ar;
             ar = nullptr;
+            depth_mode = 0;
+            point_count = 0;
             return false;
         }
     }
@@ -184,18 +192,19 @@ namespace oc {
                     reconstruction.frame_distortion = ar->GetDistortion();
                     reconstruction.frame_image = ar->GetImage();
                     reconstruction.frame_pose = ar->GetPose();
-                    reconstruction.frame_timestamp = double(clock() - reconstruction.start) / CLOCKS_PER_SEC;
+                    reconstruction.frame_timestamp = std::chrono::duration<double>(
+                            std::chrono::steady_clock::now() - reconstruction.start).count();
                     reconstruction.frame_viewmat = ar->GetView();
 
                     if (!ar->IsFaceMode()) {
 
                         if ((reconstruction.frame_timestamp > 10) && reconstruction.scene.static_meshes_.empty()) {
-                            reconstruction.start = clock();
+                            reconstruction.start = std::chrono::steady_clock::now();
                             reconstruction.binder_mutex_.unlock();
                         } else if (ar->GetPoseDiff() < maxDiff) {
                             if (reconstruction.t3dr_is_running_) {
                                 reconstruction.event_mutex_.lock();
-                                sprintf(reconstruction.pose_feedback, "");
+                                reconstruction.pose_feedback[0] = '\0';
                                 reconstruction.event_mutex_.unlock();
                             }
 
@@ -203,7 +212,7 @@ namespace oc {
                             if (reconstruction.t3dr_is_running_) {
                                 reconstruction.frame_points = ar->GetPointCloud(maxDiff);
 
-                                int scale = reconstruction.frame_image->GetWidth() / 360;
+                                int scale = std::max(1, reconstruction.frame_image->GetWidth() / 360);
                                 if (reconstruction.request_image) {
                                     delete reconstruction.request_image;
                                     reconstruction.request_image = 0;
@@ -293,6 +302,8 @@ namespace oc {
                 reconstruction.lost = true;
             }
             ar_status = ar->Status();
+            depth_mode = ar->GetDepthModeCode();
+            point_count = ar->GetLastPointCount();
             reconstruction.scene.renderer->camera.projection = ar->GetProjection();
         }
         if (facemode) {
@@ -425,7 +436,7 @@ namespace oc {
         reconstruction.scene.static_meshes_.clear();
 
         reconstruction.event_mutex_.lock();
-        sprintf(reconstruction.pose_feedback, "");
+        reconstruction.pose_feedback[0] = '\0';
         reconstruction.event_mutex_.unlock();
 
         reconstruction.render_mutex_.unlock();
@@ -455,6 +466,8 @@ namespace oc {
         ar = nullptr;
         reconstruction.paused = true;
         ar_status = 0;
+        depth_mode = 0;
+        point_count = 0;
     }
 
     void App::Extract(std::string path, int mode) {
@@ -571,7 +584,7 @@ namespace oc {
             reconstruction.scene.static_meshes_.clear();
 
             reconstruction.lost = false;
-            sprintf(reconstruction.pose_feedback, "");
+            reconstruction.pose_feedback[0] = '\0';
             for (Mesh& m : reconstruction.scan.Export()) {
                 m.Reindex();
                 m.GenerateFaceNormals();
@@ -731,17 +744,17 @@ namespace oc {
     float App::GetFloorLevel(float x, float y, float z) {
         reconstruction.binder_mutex_.lock();
         reconstruction.render_mutex_.lock();
-        float output = INT_MAX;
+        float output = float(INT_MAX);
         glm::vec3 p = glm::vec3(x, z, y);
         for (unsigned int i = 0; i < reconstruction.scene.static_meshes_.size(); i++) {
             float value = reconstruction.scene.static_meshes_[i].GetFloorLevel(p);
-            if (value < INT_MIN + 1000)
+            if (value < float(INT_MIN + 1000))
                 continue;
             if (output > value)
                 output = value;
         }
-        if (output > INT_MAX - 1000)
-            output = INT_MIN;
+        if (output > float(INT_MAX - 1000))
+            output = float(INT_MIN);
         reconstruction.render_mutex_.unlock();
         reconstruction.binder_mutex_.unlock();
         return output;
@@ -939,6 +952,16 @@ Java_com_lvonasek_arcore3dscanner_main_JNI_onARServiceConnected(JNIEnv* env, jcl
 JNIEXPORT jint JNICALL
 Java_com_lvonasek_arcore3dscanner_main_JNI_getARStatus(JNIEnv*, jclass) {
     return app.GetARStatus();
+}
+
+JNIEXPORT jint JNICALL
+Java_com_lvonasek_arcore3dscanner_main_JNI_getDepthMode(JNIEnv*, jclass) {
+    return app.GetDepthMode();
+}
+
+JNIEXPORT jint JNICALL
+Java_com_lvonasek_arcore3dscanner_main_JNI_getPointCount(JNIEnv*, jclass) {
+    return app.GetPointCount();
 }
 
 JNIEXPORT void JNICALL

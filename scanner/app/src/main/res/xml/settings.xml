@@ -159,11 +159,11 @@
                 </PreferenceScreen>
 
                 <ListPreference
-                    android:defaultValue="0.04"
+                    android:defaultValue="0.02"
                     android:entries="@array/profile_resolution_names"
                     android:entryValues="@array/profile_resolution_values"
                     android:key="pref_resolution"
-                    android:summary="text_placer"
+                    android:summary="@string/scan_2cm"
                     android:title="@string/profile_resolution" />
             </PreferenceCategory>
         </PreferenceScreen>

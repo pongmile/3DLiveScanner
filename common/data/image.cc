@@ -1,21 +1,24 @@
+#include <algorithm>
+#include <mutex>
 #include <png.h>
 #include <turbojpeg.h>
 #include "data/image.h"
 
-#define JPEG_QUALITY 85
+#define JPEG_QUALITY 90
 
-FILE* temp;
-void png_read_file(png_structp, png_bytep data, png_size_t length)
+static void png_read_file(png_structp png_ptr, png_bytep data, png_size_t length)
 {
-    fread(data, length, 1, temp);
+    FILE* file = static_cast<FILE*>(png_get_io_ptr(png_ptr));
+    fread(data, length, 1, file);
 }
 
-tjhandle jpegC = tjInitCompress();
-tjhandle jpegD = tjInitDecompress();
-unsigned char* srcPlanes[3] = {0, 0, 0};
-unsigned char* graySrcPlanes[3] = {0, 0, 0};
+static tjhandle jpegC = tjInitCompress();
+static tjhandle jpegD = tjInitDecompress();
+static std::mutex jpegC_mutex;
+static std::mutex jpegD_mutex;
+static std::mutex textureDelete_mutex;
 
-std::vector<long> image_textureToDelete;
+static std::vector<long> image_textureToDelete;
 
 namespace oc {
 
@@ -67,18 +70,6 @@ namespace oc {
 
     Image::~Image() {
         delete[] data;
-        if (srcPlanes[1])
-            delete srcPlanes[1];
-        if (srcPlanes[2])
-            delete srcPlanes[2];
-        srcPlanes[1] = 0;
-        srcPlanes[2] = 0;
-        if (graySrcPlanes[1])
-            delete graySrcPlanes[1];
-        if (graySrcPlanes[2])
-            delete graySrcPlanes[2];
-        graySrcPlanes[1] = 0;
-        graySrcPlanes[2] = 0;
     }
 
     unsigned char* Image::ExtractYUV(unsigned int s) {
@@ -116,30 +107,57 @@ namespace oc {
     }
 
     unsigned char* Image::ExtractYUVDownscaled(unsigned int s) {
-        int yIndex = 0;
-        unsigned int uvIndex = width / s * height / s;
-        int R, G, B, Y, U, V;
-        int index = 0;
-        bool odd = false;
-        unsigned char* output = new unsigned char[uvIndex * 2];
-        for (unsigned int y = 0; y < height; y += s) {
-            odd = !odd;
-            for (unsigned int x = 0; x < width; x += s) {
-                B = data[((height - 1 - y) * width + x) * 4 + 0];
-                G = data[((height - 1 - y) * width + x) * 4 + 1];
-                R = data[((height - 1 - y) * width + x) * 4 + 2];
+        if (s == 0) s = 1;
+        if (width <= 0 || height <= 0) {
+            return new unsigned char[0];
+        }
+        const unsigned int outW = static_cast<unsigned int>(width) / s;
+        const unsigned int outH = static_cast<unsigned int>(height) / s;
+        const unsigned int ySize = outW * outH;
+        const unsigned int uvSize = ((outH + 1) / 2) * ((outW + 1) / 2) * 2;
+        const unsigned int totalSize = std::max(ySize * 2, ySize + uvSize);
+        unsigned char* output = new unsigned char[totalSize];
+        unsigned char* yOut = output;
+        unsigned char* uvOut = output + ySize;
+        const size_t rowStride = static_cast<size_t>(width) * 4;
+        const size_t xStep = static_cast<size_t>(s) * 4;
 
-                //RGB to YUV algorithm
-                Y = ( (  66 * R + 129 * G +  25 * B + 128) >> 8) +  16;
-                V = ( ( -38 * R -  74 * G + 112 * B + 128) >> 8) + 128;
-                U = ( ( 112 * R -  94 * G -  18 * B + 128) >> 8) + 128;
+        for (unsigned int oy = 0; oy < outH; ++oy) {
+            const unsigned int srcY = static_cast<unsigned int>(height - 1) - oy * s;
+            const unsigned char* p = data + static_cast<size_t>(srcY) * rowStride;
+            if ((oy & 1u) == 0u) {
+                unsigned int ox = 0;
+                for (; ox + 1 < outW; ox += 2) {
+                    const int B0 = p[0];
+                    const int G0 = p[1];
+                    const int R0 = p[2];
+                    *yOut++ = static_cast<uint8_t>(((66 * R0 + 129 * G0 + 25 * B0 + 128) >> 8) + 16);
+                    *uvOut++ = static_cast<uint8_t>(((-38 * R0 - 74 * G0 + 112 * B0 + 128) >> 8) + 128);
+                    *uvOut++ = static_cast<uint8_t>(((112 * R0 - 94 * G0 - 18 * B0 + 128) >> 8) + 128);
+                    p += xStep;
 
-                output[yIndex++] = (uint8_t) ((Y < 0) ? 0 : ((Y > 255) ? 255 : Y));
-                if (odd && index % 2 == 0) {
-                    output[uvIndex++] = (uint8_t)((V<0) ? 0 : ((V > 255) ? 255 : V));
-                    output[uvIndex++] = (uint8_t)((U<0) ? 0 : ((U > 255) ? 255 : U));
+                    const int B1 = p[0];
+                    const int G1 = p[1];
+                    const int R1 = p[2];
+                    *yOut++ = static_cast<uint8_t>(((66 * R1 + 129 * G1 + 25 * B1 + 128) >> 8) + 16);
+                    p += xStep;
                 }
-                index++;
+                if (ox < outW) {
+                    const int B0 = p[0];
+                    const int G0 = p[1];
+                    const int R0 = p[2];
+                    *yOut++ = static_cast<uint8_t>(((66 * R0 + 129 * G0 + 25 * B0 + 128) >> 8) + 16);
+                    *uvOut++ = static_cast<uint8_t>(((-38 * R0 - 74 * G0 + 112 * B0 + 128) >> 8) + 128);
+                    *uvOut++ = static_cast<uint8_t>(((112 * R0 - 94 * G0 - 18 * B0 + 128) >> 8) + 128);
+                }
+            } else {
+                for (unsigned int ox = 0; ox < outW; ++ox) {
+                    const int B = p[0];
+                    const int G = p[1];
+                    const int R = p[2];
+                    *yOut++ = static_cast<uint8_t>(((66 * R + 129 * G + 25 * B + 128) >> 8) + 16);
+                    p += xStep;
+                }
             }
         }
         return output;
@@ -242,17 +260,21 @@ namespace oc {
     }
 
     Image* Image::Downscale(int scale) {
+        if (scale < 1) scale = 1;
         int w = width / scale;
         int h = height / scale;
         Image* output = new Image(w, h);
-        for (int x = 0; x < w; x++) {
-            for (int y = 0; y < h; y++) {
-                int i = (y * scale * width + x * scale) * 4;
-                int o = (y * w + x) * 4;
-                output->data[o + 0] = data[i + 0];
-                output->data[o + 1] = data[i + 1];
-                output->data[o + 2] = data[i + 2];
-                output->data[o + 3] = data[i + 3];
+        const size_t xStep = static_cast<size_t>(scale) * 4;
+        for (int y = 0; y < h; y++) {
+            const unsigned char* srcRow = data + static_cast<size_t>(y * scale) * width * 4;
+            unsigned char* dstRow = output->data + static_cast<size_t>(y) * w * 4;
+            for (int x = 0; x < w; x++) {
+                dstRow[0] = srcRow[0];
+                dstRow[1] = srcRow[1];
+                dstRow[2] = srcRow[2];
+                dstRow[3] = srcRow[3];
+                srcRow += xStep;
+                dstRow += 4;
             }
         }
         return output;
@@ -468,6 +490,7 @@ namespace oc {
     }
 
     void Image::UpdateTexture() {
+        std::lock_guard<std::mutex> lock(textureDelete_mutex);
         image_textureToDelete.push_back(texture);
         texture = -1;
     }
@@ -531,35 +554,36 @@ namespace oc {
 
     void Image::ReadJPG(std::string filename) {
         //get file size
-        temp = fopen(filename.c_str(), "rb");
-        fseek(temp, 0, SEEK_END);
-        unsigned long size = (unsigned long) ftell(temp);
-        rewind(temp);
+        FILE* file = fopen(filename.c_str(), "rb");
+        fseek(file, 0, SEEK_END);
+        unsigned long size = (unsigned long) ftell(file);
+        rewind(file);
 
         //read compressed data
         unsigned char* src = new unsigned char[size];
-        fread(src, 1, size, temp);
-        fclose(temp);
+        fread(src, 1, size, file);
+        fclose(file);
 
-        //read header of compressed data
+        //read header and decompress data
         int sub;
-        tjDecompressHeader2(jpegD, src, size, &width, &height, &sub);
-        data = new unsigned char[width * height * 4];
-
-        //decompress data
-        tjDecompress2(jpegD, src, size, data, width, 0, height, TJPF_RGBA, TJFLAG_FASTDCT | TJFLAG_FASTUPSAMPLE | TJFLAG_BOTTOMUP);
+        {
+            std::lock_guard<std::mutex> lock(jpegD_mutex);
+            tjDecompressHeader2(jpegD, src, size, &width, &height, &sub);
+            data = new unsigned char[width * height * 4];
+            tjDecompress2(jpegD, src, size, data, width, 0, height, TJPF_RGBA, TJFLAG_FASTDCT | TJFLAG_FASTUPSAMPLE | TJFLAG_BOTTOMUP);
+        }
         delete[] src;
     }
 
     void Image::ReadPNG(std::string filename) {
 
         /// init PNG library
-        temp = fopen(filename.c_str(), "r");
+        FILE* file = fopen(filename.c_str(), "rb");
         unsigned int sig_read = 0;
         png_structp png_ptr = png_create_read_struct(PNG_LIBPNG_VER_STRING, NULL, NULL, NULL);
         png_infop info_ptr = png_create_info_struct(png_ptr);
         setjmp(png_jmpbuf(png_ptr));
-        png_set_read_fn(png_ptr, NULL, png_read_file);
+        png_set_read_fn(png_ptr, file, png_read_file);
         png_set_sig_bytes(png_ptr, sig_read);
         png_read_png(png_ptr, info_ptr, PNG_TRANSFORM_STRIP_16, NULL);
         int bit_depth, color_type, interlace_type;
@@ -620,31 +644,36 @@ namespace oc {
                 break;
         }
         png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
-        fclose(temp);
+        fclose(file);
     }
 
     void Image::WriteJPG(std::string filename) {
         //compress data
         long unsigned int size = 0;
         unsigned char* dst = NULL;
-        tjCompress2(jpegC, data, width, 0, height, TJPF_RGBA, &dst, &size, TJSAMP_444, JPEG_QUALITY, TJFLAG_FASTDCT | TJFLAG_FASTUPSAMPLE | TJFLAG_BOTTOMUP);
+        {
+            std::lock_guard<std::mutex> lock(jpegC_mutex);
+            tjCompress2(jpegC, data, width, 0, height, TJPF_RGBA, &dst, &size, TJSAMP_444, JPEG_QUALITY, TJFLAG_FASTDCT | TJFLAG_FASTUPSAMPLE | TJFLAG_BOTTOMUP);
+        }
 
         //write data into file
-        temp = fopen(filename.c_str(), "wb");
-        fwrite(dst, 1, size, temp);
-        fclose(temp);
+        FILE* file = fopen(filename.c_str(), "wb");
+        if (file) {
+            fwrite(dst, 1, size, file);
+            fclose(file);
+        }
         tjFree(dst);
     }
 
     void Image::WritePNG(std::string filename) {
         // Open file for writing (binary mode)
-        temp = fopen(filename.c_str(), "wb");
+        FILE* file = fopen(filename.c_str(), "wb");
 
         // init PNG library
         png_structp png_ptr = png_create_write_struct(PNG_LIBPNG_VER_STRING, NULL, NULL, NULL);
         png_infop info_ptr = png_create_info_struct(png_ptr);
         setjmp(png_jmpbuf(png_ptr));
-        png_init_io(png_ptr, temp);
+        png_init_io(png_ptr, file);
         png_set_IHDR(png_ptr, info_ptr, (png_uint_32) width, (png_uint_32) height,
                      8, PNG_COLOR_TYPE_RGBA, PNG_INTERLACE_NONE,
                      PNG_COMPRESSION_TYPE_BASE, PNG_FILTER_TYPE_BASE);
@@ -664,7 +693,7 @@ namespace oc {
         png_write_end(png_ptr, NULL);
 
         /// close all
-        if (temp != NULL) fclose(temp);
+        if (file != NULL) fclose(file);
         if (info_ptr != NULL) png_free_data(png_ptr, info_ptr, PNG_FREE_ALL, -1);
         if (png_ptr != NULL) png_destroy_write_struct(&png_ptr, (png_infopp)NULL);
         if (row != NULL) free(row);
@@ -672,19 +701,22 @@ namespace oc {
 
     void Image::JPG2YUV(std::string filename, unsigned char* data, int width, int height) {
         //get file size
-        temp = fopen(filename.c_str(), "rb");
-        fseek(temp, 0, SEEK_END);
-        int size = (int) ftell(temp);
-        rewind(temp);
+        FILE* file = fopen(filename.c_str(), "rb");
+        fseek(file, 0, SEEK_END);
+        int size = (int) ftell(file);
+        rewind(file);
 
         //read compressed data
         unsigned char* src = new unsigned char[size];
-        fread(src, 1, (size_t) size, temp);
-        fclose(temp);
+        fread(src, 1, (size_t) size, file);
+        fclose(file);
 
         //decompress data
         int offset, offset2, x;
-        tjDecompressToYUV2(jpegD, src, (unsigned long) size, data, width, 4, height, TJFLAG_FASTDCT | TJFLAG_FASTUPSAMPLE);
+        {
+            std::lock_guard<std::mutex> lock(jpegD_mutex);
+            tjDecompressToYUV2(jpegD, src, (unsigned long) size, data, width, 4, height, TJFLAG_FASTDCT | TJFLAG_FASTUPSAMPLE);
+        }
         size = width * height;
         for (unsigned int y = 0; y < height / 2; y++) {
             offset = size + y * width;
@@ -704,66 +736,58 @@ namespace oc {
         strides[0] = width;
         strides[1] = width;
         strides[2] = width;
+        std::vector<unsigned char> plane1(size, 0);
+        std::vector<unsigned char> plane2(size, 0);
+        unsigned char* planes[3] = { data, plane1.data(), plane2.data() };
         if (gray)
         {
-            graySrcPlanes[0] = data;
-            if (!graySrcPlanes[1]) {
-                graySrcPlanes[1] = new unsigned char[size];
-                for (unsigned int i = 0; i < size; i++)
-                    graySrcPlanes[1][i] = 0;
-            }
-            if (!graySrcPlanes[2]) {
-                graySrcPlanes[2] = new unsigned char[size];
-                for (unsigned int i = 0; i < size; i++)
-                    graySrcPlanes[2][i] = 0;
-            }
+            std::lock_guard<std::mutex> lock(jpegC_mutex);
 #ifdef ANDROID
-            tjCompressFromYUVPlanes(jpegC, graySrcPlanes, width, strides, height, TJ_GRAYSCALE, &dst, &size, JPEG_QUALITY, TJFLAG_FASTDCT | TJFLAG_FASTUPSAMPLE);
+            tjCompressFromYUVPlanes(jpegC, planes, width, strides, height, TJ_GRAYSCALE, &dst, &size, JPEG_QUALITY, TJFLAG_FASTDCT | TJFLAG_FASTUPSAMPLE);
 #else
-            tjCompressFromYUVPlanes(jpegC, (const unsigned char**)graySrcPlanes, width, strides, height, TJ_GRAYSCALE, &dst, &size, JPEG_QUALITY, TJFLAG_FASTDCT | TJFLAG_FASTUPSAMPLE);
+            tjCompressFromYUVPlanes(jpegC, (const unsigned char**)planes, width, strides, height, TJ_GRAYSCALE, &dst, &size, JPEG_QUALITY, TJFLAG_FASTDCT | TJFLAG_FASTUPSAMPLE);
 #endif
         } else {
-            srcPlanes[0] = data;
-            if (!srcPlanes[1])
-                srcPlanes[1] = new unsigned char[size];
-            if (!srcPlanes[2])
-                srcPlanes[2] = new unsigned char[size];
             int len = 0;
             int UV = height - 1;
             for (int y = height / 2 - 1; y >= 0; y--) {
-                memcpy(srcPlanes[1] + width * UV, data + size + width * y, (size_t) width);
-                memcpy(srcPlanes[2] + width * UV, data + size + width * y, (size_t) width);
+                memcpy(planes[1] + width * UV, data + size + width * y, (size_t) width);
+                memcpy(planes[2] + width * UV, data + size + width * y, (size_t) width);
                 len = width * UV + width;
                 for (int x = width * UV; x < len; x += 2) {
-                    srcPlanes[1][x] = srcPlanes[1][x + 1];
-                    srcPlanes[2][x + 1] = srcPlanes[2][x];
+                    planes[1][x] = planes[1][x + 1];
+                    planes[2][x + 1] = planes[2][x];
                 }
                 UV--;
-                memcpy(srcPlanes[1] + width * UV, data + size + width * y, (size_t) width);
-                memcpy(srcPlanes[2] + width * UV, data + size + width * y, (size_t) width);
+                memcpy(planes[1] + width * UV, data + size + width * y, (size_t) width);
+                memcpy(planes[2] + width * UV, data + size + width * y, (size_t) width);
                 len = width * UV + width;
                 for (int x = width * UV; x < len; x += 2) {
-                    srcPlanes[1][x] = srcPlanes[1][x + 1];
-                    srcPlanes[2][x + 1] = srcPlanes[2][x];
+                    planes[1][x] = planes[1][x + 1];
+                    planes[2][x + 1] = planes[2][x];
                 }
                 UV--;
             }
+            std::lock_guard<std::mutex> lock(jpegC_mutex);
 #ifdef ANDROID
-            tjCompressFromYUVPlanes(jpegC, srcPlanes, width, strides, height, TJSAMP_444, &dst, &size, JPEG_QUALITY, TJFLAG_FASTDCT | TJFLAG_FASTUPSAMPLE);
+            tjCompressFromYUVPlanes(jpegC, planes, width, strides, height, TJSAMP_444, &dst, &size, JPEG_QUALITY, TJFLAG_FASTDCT | TJFLAG_FASTUPSAMPLE);
 #else
-            tjCompressFromYUVPlanes(jpegC, (const unsigned char**)srcPlanes, width, strides, height, TJSAMP_444, &dst, &size, JPEG_QUALITY, TJFLAG_FASTDCT | TJFLAG_FASTUPSAMPLE);
+            tjCompressFromYUVPlanes(jpegC, (const unsigned char**)planes, width, strides, height, TJSAMP_444, &dst, &size, JPEG_QUALITY, TJFLAG_FASTDCT | TJFLAG_FASTUPSAMPLE);
 #endif
         }
 
         //write data into file
-        temp = fopen(filename.c_str(), "wb");
-        fwrite(dst, 1, size, temp);
-        fclose(temp);
+        FILE* file = fopen(filename.c_str(), "wb");
+        if (file) {
+            fwrite(dst, 1, size, file);
+            fclose(file);
+        }
         tjFree(dst);
     }
 
 
     std::vector<unsigned int> Image::TexturesToDelete() {
+        std::lock_guard<std::mutex> lock(textureDelete_mutex);
         std::vector<unsigned int> output;
         for (long & i : image_textureToDelete)
             output.push_back((const unsigned int &) i);

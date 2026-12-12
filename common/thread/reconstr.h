@@ -1,6 +1,7 @@
 #ifndef THREAD_RECONSTRUCTION_H
 #define THREAD_RECONSTRUCTION_H
 
+#include <chrono>
 #include <mutex>
 
 #include <data/dataset.h>
@@ -53,7 +54,7 @@ namespace oc {
         std::mutex event_mutex_;
         pthread_t threadId;
         //frame data
-        clock_t start;
+        std::chrono::steady_clock::time_point start;
         glm::mat4 frame_calibration;
         std::vector<float> frame_distortion;
         glm::mat4 frame_viewmat;

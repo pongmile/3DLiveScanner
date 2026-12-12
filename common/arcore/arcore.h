@@ -1,6 +1,7 @@
 #ifndef ARCORE_ARCORE_H
 #define ARCORE_ARCORE_H
 
+#include <atomic>
 #include <map>
 #include <jni.h>
 #include <arcore/camera.h>
@@ -19,6 +20,10 @@ namespace oc {
         ArStatus Status() const { return status_; }
 
         bool HasDepth() const { return depth_mode_ != AR_DEPTH_MODE_DISABLED; }
+
+        int GetDepthModeCode() const { return depth_mode_code_.load(std::memory_order_relaxed); }
+
+        int GetLastPointCount() const { return last_point_count_.load(std::memory_order_relaxed); }
 
         void Clear(bool detach);
 
@@ -99,6 +104,8 @@ namespace oc {
         bool frame_ready_ = false;
         ArStatus status_ = AR_SUCCESS;
         ArDepthMode depth_mode_ = AR_DEPTH_MODE_DISABLED;
+        std::atomic<int> depth_mode_code_{0};
+        std::atomic<int> last_point_count_{0};
         int viewportWidth = 0;
         int viewportHeight = 0;
         int64_t lastDepthTimestamp = -1;

@@ -79,8 +79,8 @@ namespace oc {
 #endif
 
         //get dimensions
-        glm::vec3 min(INT_MAX);
-        glm::vec3 max(INT_MIN);
+        glm::vec3 min(float(INT_MAX));
+        glm::vec3 max(float(INT_MIN));
         for (Mesh& mesh : data) {
             for (glm::vec3& v : mesh.vertices) {
                 if (min.x > v.x) min.x = v.x;

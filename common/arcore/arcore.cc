@@ -1,4 +1,6 @@
 #include <arcore/arcore.h>
+#include <arcore/camera_select.h>
+#include <arcore/depth_filter.h>
 #include <arcore/depth_plane.h>
 #include <arcore/depth_mode.h>
 #include <memory>
@@ -6,26 +8,77 @@
 
 namespace oc {
     namespace {
-        ArStatus SelectCamera(ArSession* session, bool front) {
+        int ComputeDepthModeCode(ArDepthMode mode, bool hasDepthSensor) {
+            if (mode == AR_DEPTH_MODE_DISABLED) return 0;
+            if (hasDepthSensor) return 3;
+            if (mode == AR_DEPTH_MODE_AUTOMATIC) return 2;
+            if (mode == AR_DEPTH_MODE_RAW_DEPTH_ONLY) return 1;
+            return 0;
+        }
+
+        ArStatus SelectCamera(ArSession* session, bool front, bool preferDepthSensor,
+                              bool& outHasDepthSensor) {
+            outHasDepthSensor = false;
             ArCameraConfigFilter* filter = nullptr;
             ArCameraConfigList* list = nullptr;
             ArCameraConfigFilter_create(session, &filter);
             ArCameraConfigList_create(session, &list);
             ArCameraConfigFilter_setFacingDirection(session, filter, front ?
                 AR_CAMERA_CONFIG_FACING_DIRECTION_FRONT : AR_CAMERA_CONFIG_FACING_DIRECTION_BACK);
-            if (!front) {
-                ArCameraConfigFilter_setDepthSensorUsage(session, filter,
-                    AR_CAMERA_CONFIG_DEPTH_SENSOR_USAGE_REQUIRE_AND_USE);
-            }
+            ArCameraConfigFilter_setTargetFps(session, filter,
+                AR_CAMERA_CONFIG_TARGET_FPS_30 | AR_CAMERA_CONFIG_TARGET_FPS_60);
+            ArCameraConfigFilter_setDepthSensorUsage(session, filter,
+                AR_CAMERA_CONFIG_DEPTH_SENSOR_USAGE_REQUIRE_AND_USE |
+                AR_CAMERA_CONFIG_DEPTH_SENSOR_USAGE_DO_NOT_USE);
             ArSession_getSupportedCameraConfigsWithFilter(session, filter, list);
+
             int32_t count = 0;
             ArCameraConfigList_getSize(session, list, &count);
             ArStatus result = AR_ERROR_UNSUPPORTED_CONFIGURATION;
             if (count > 0) {
                 ArCameraConfig* camera = nullptr;
                 ArCameraConfig_create(session, &camera);
-                ArCameraConfigList_getItem(session, list, 0, camera);
-                result = ArSession_setCameraConfig(session, camera);
+                std::vector<CameraCandidate> candidates;
+                candidates.reserve(static_cast<size_t>(count));
+                for (int32_t i = 0; i < count; ++i) {
+                    ArCameraConfigList_getItem(session, list, i, camera);
+                    int32_t tw = 0, th = 0, iw = 0, ih = 0, minFps = 0, maxFps = 0;
+                    uint32_t depthUsage = 0;
+                    ArCameraConfigFacingDirection facing = AR_CAMERA_CONFIG_FACING_DIRECTION_BACK;
+                    ArCameraConfig_getTextureDimensions(session, camera, &tw, &th);
+                    ArCameraConfig_getImageDimensions(session, camera, &iw, &ih);
+                    ArCameraConfig_getFpsRange(session, camera, &minFps, &maxFps);
+                    ArCameraConfig_getDepthSensorUsage(session, camera, &depthUsage);
+                    ArCameraConfig_getFacingDirection(session, camera, &facing);
+                    CameraCandidate candidate{
+                        i,
+                        tw,
+                        th,
+                        iw,
+                        ih,
+                        minFps,
+                        maxFps,
+                        depthUsage == AR_CAMERA_CONFIG_DEPTH_SENSOR_USAGE_REQUIRE_AND_USE,
+                        facing == AR_CAMERA_CONFIG_FACING_DIRECTION_FRONT
+                    };
+                    candidates.push_back(candidate);
+                }
+
+                const int bestIdx = SelectBestCameraConfig(candidates, front, preferDepthSensor);
+                if (bestIdx >= 0 && bestIdx < count) {
+                    ArCameraConfigList_getItem(session, list, bestIdx, camera);
+                    result = ArSession_setCameraConfig(session, camera);
+                    if (result == AR_SUCCESS) {
+                        const CameraCandidate& chosen = candidates[static_cast<size_t>(bestIdx)];
+                        outHasDepthSensor = chosen.hasDepthSensor;
+                        LOGI("ARCore camera selected idx=%d tex=%dx%d img=%dx%d fps=%d-%d tof=%d front=%d",
+                             bestIdx, chosen.texWidth, chosen.texHeight,
+                             chosen.imgWidth, chosen.imgHeight,
+                             chosen.minFps, chosen.maxFps,
+                             chosen.hasDepthSensor ? 1 : 0,
+                             chosen.isFront ? 1 : 0);
+                    }
+                }
                 ArCameraConfig_destroy(camera);
             }
             ArCameraConfigList_destroy(list);
@@ -65,25 +118,36 @@ namespace oc {
         owns_session_ = true;
 
         if (faceMode) {
-            status_ = SelectCamera(ar_session_, true);
+            bool selectedDepth = false;
+            status_ = SelectCamera(ar_session_, true, false, selectedDepth);
             if (status_ != AR_SUCCESS) return;
-        } else if (depthCamera) {
-            // A hardware sensor is a preference. Keep the default camera if unavailable.
-            has_depth_sensor = SelectCamera(ar_session_, false) == AR_SUCCESS;
+        } else {
+            // Prefer ToF when requested; otherwise pick best flagship 60fps / high-res back camera.
+            bool selectedDepth = false;
+            if (SelectCamera(ar_session_, false, depthCamera, selectedDepth) == AR_SUCCESS) {
+                has_depth_sensor = selectedDepth;
+            }
         }
 
         ArConfig* config = nullptr;
         ArConfig_create(ar_session_, &config);
-        ArConfig_setFocusMode(ar_session_, config, AR_FOCUS_MODE_FIXED);
         ArConfig_setPlaneFindingMode(ar_session_, config, AR_PLANE_FINDING_MODE_DISABLED);
         ArConfig_setUpdateMode(ar_session_, config, AR_UPDATE_MODE_BLOCKING);
         if (faceMode) {
+            ArConfig_setFocusMode(ar_session_, config, AR_FOCUS_MODE_FIXED);
             ArConfig_setAugmentedFaceMode(ar_session_, config, AR_AUGMENTED_FACE_MODE_MESH3D);
             status_ = ArSession_configure(ar_session_, config);
         } else {
+            ArConfig_setFocusMode(ar_session_, config, AR_FOCUS_MODE_AUTO);
             status_ = ConfigureDepth(ar_session_, config, has_depth_sensor, depth_mode_);
-            LOGI("ARCore sensor requested=%d selected=%d depth mode=%d status=%d",
-                 depthCamera, has_depth_sensor, depth_mode_, status_);
+            if (status_ == AR_ERROR_UNSUPPORTED_CONFIGURATION) {
+                ArConfig_setFocusMode(ar_session_, config, AR_FOCUS_MODE_FIXED);
+                status_ = ConfigureDepth(ar_session_, config, has_depth_sensor, depth_mode_);
+            }
+            depth_mode_code_.store(ComputeDepthModeCode(depth_mode_, has_depth_sensor),
+                                   std::memory_order_relaxed);
+            LOGI("ARCore sensor requested=%d selected=%d depth mode=%d code=%d status=%d",
+                 depthCamera, has_depth_sensor, depth_mode_, GetDepthModeCode(), status_);
         }
         ArConfig_destroy(config);
         if (status_ == AR_SUCCESS) {
@@ -109,6 +173,8 @@ namespace oc {
         ar_frame_ = nullptr;
         has_depth_sensor = false;
         depth_mode_ = AR_DEPTH_MODE_DISABLED;
+        depth_mode_code_.store(0, std::memory_order_relaxed);
+        last_point_count_.store(0, std::memory_order_relaxed);
     }
 
     void ARCore::Clear(bool detach) {
@@ -125,6 +191,7 @@ namespace oc {
         has_coordinate_system_ = false;
         lastDepthTimestamp = -1;
         points.clear();
+        last_point_count_.store(0, std::memory_order_relaxed);
     }
 
     void ARCore::OnPause() {
@@ -156,12 +223,27 @@ namespace oc {
         if (session != ar_session_) ReleaseSession();
         ar_session_ = static_cast<ArSession *>(session);
         ar_frame_ = static_cast<ArFrame *>(frame);
-        if (!ar_session_ || !ar_frame_) return;
+        if (!ar_session_ || !ar_frame_) {
+            depth_mode_ = AR_DEPTH_MODE_DISABLED;
+            has_depth_sensor = false;
+            depth_mode_code_.store(0, std::memory_order_relaxed);
+            return;
+        }
         ArConfig* config = nullptr;
         ArConfig_create(ar_session_, &config);
         ArSession_getConfig(ar_session_, config);
         ArConfig_getDepthMode(ar_session_, config, &depth_mode_);
         ArConfig_destroy(config);
+
+        ArCameraConfig* camConfig = nullptr;
+        ArCameraConfig_create(ar_session_, &camConfig);
+        ArSession_getCameraConfig(ar_session_, camConfig);
+        uint32_t depthUsage = 0;
+        ArCameraConfig_getDepthSensorUsage(ar_session_, camConfig, &depthUsage);
+        ArCameraConfig_destroy(camConfig);
+        has_depth_sensor = (depthUsage == AR_CAMERA_CONFIG_DEPTH_SENSOR_USAGE_REQUIRE_AND_USE);
+        depth_mode_code_.store(ComputeDepthModeCode(depth_mode_, has_depth_sensor),
+                               std::memory_order_relaxed);
     }
 
     float ARCore::CountFrameError() {
@@ -334,7 +416,7 @@ namespace oc {
             confidenceImage = AcquirePlane(ar_session_, ar_frame_, ArFrame_acquireRawDepthConfidenceImage, scores, 1);
         }
         const bool hasConfidence = confidenceImage && scores.Matches(depth);
-        if (depth.width > 240) s *= depth.width / 240;
+        s *= ComputeDepthStep(depth.width, resolution);
         const int w = depth.width / s;
         const int h = depth.height / s;
         if (!w || !h) return nullptr;
@@ -573,12 +655,14 @@ namespace oc {
             ArPointCloud_getNumberOfPoints(ar_session_, cloud, &count);
             ArPointCloud_getData(ar_session_, cloud, &data);
             const glm::mat4 zero = glm::inverse(GetZeroTransform());
+            if (count > 0) points.reserve(static_cast<size_t>(count));
             for (int i = 0; i < count; ++i, data += 4) {
                 glm::vec4 p = zero * glm::vec4(data[0], data[1], data[2], 1.0f);
                 p.w = data[3];
                 points.emplace_back(p);
             }
             ArPointCloud_release(cloud);
+            last_point_count_.store(static_cast<int>(points.size()), std::memory_order_relaxed);
             return;
         }
 
@@ -615,170 +699,26 @@ namespace oc {
         const glm::vec3 origin = ray(0);
         const glm::vec3 dx = (ray(2) - origin) / float(depthWidth);
         const glm::vec3 dy = (ray(4) - origin) / float(depthHeight);
-        auto toPoint = [&](int x, int y, float depth) {
-            const glm::vec3 direction = origin + dx * (x + 0.5f) + dy * (y + 0.5f);
-            return glm::vec4(cam + direction * depth, 1.f);
+
+        const DepthRayBasis basis{
+            {cam.x, cam.y, cam.z},
+            {origin.x, origin.y, origin.z},
+            {dx.x, dx.y, dx.z},
+            {dy.x, dy.y, dy.z}
+        };
+        const DepthFilterParams params{
+            resolution,
+            offset,
+            has_depth_sensor ? 32 : 128
         };
 
-        const int minConfidence = has_depth_sensor ? 32 : 128;
-        const float maxError = resolution * 3.0f;
-        std::vector<glm::vec3> refused;
-        std::map<std::pair<int, int>, double> edges2d;
-        float maxY = INT_MIN;
-        std::map<int, float> distances;
-        std::map<std::pair<int, int>, float> distancesLocal;
-        const float s = glm::max(1.f, depthWidth / 240.0f);
-        for (float fy = 0; fy < depthHeight; fy += s) {
-            for (float fx = 0; fx < depthWidth; fx += s) {
-                int x = (int)fx;
-                int y = (int)fy;
+        std::vector<Vec4> extracted;
+        ExtractDepthPoints(raw, scores, hasSecondary ? &smoothed : nullptr, basis, params, extracted);
 
-                //check point validity
-                double depth = raw.Millimeters(x, y) * 0.001f;
-                if (scores.Confidence(x, y) <= minConfidence) {
-                    if (!hasSecondary) continue;
-                    const glm::vec3 c(x, y, smoothed.Millimeters(x, y) * 0.001f);
-                    if (c.z <= 0.05f + offset) continue;
-                    //get nearest point with high confidence in 4 directions
-                    bool left = false, right = false, up = false, down = false;
-                    glm::vec3 l, r, u, d;
-                    for (int tx = x; tx >= 0; tx--) {
-                        if (scores.Confidence(tx, y) > minConfidence) {
-                            l = glm::vec3(tx, y, raw.Millimeters(tx, y) * 0.001f);
-                            left = true;
-                            break;
-                        }
-                    }
-                    for (int tx = x; tx < depthWidth; tx++) {
-                        if (scores.Confidence(tx, y) > minConfidence) {
-                            r = glm::vec3(tx, y, raw.Millimeters(tx, y) * 0.001f);
-                            right = true;
-                            break;
-                        }
-                    }
-                    for (int ty = y; ty >= 0; ty--) {
-                        if (scores.Confidence(x, ty) > minConfidence) {
-                            u = glm::vec3(x, ty, raw.Millimeters(x, ty) * 0.001f);
-                            up = true;
-                            break;
-                        }
-                    }
-                    for (int ty = y; ty < depthHeight; ty++) {
-                        if (scores.Confidence(x, ty) > minConfidence) {
-                            d = glm::vec3(x, ty, raw.Millimeters(x, ty) * 0.001f);
-                            down = true;
-                            break;
-                        }
-                    }
-
-                    //"closed" holes filling
-                    bool horizontal = false, vertical = false;
-                    if (left && right) {
-                        glm::vec3 v = glm::lerp(l, r, (c.x - l.x) / (r.x - l.x));
-                        if (fabs(v.z - c.z) < maxError) {
-                            horizontal = true;
-                        }
-                    }
-                    if (up && down) {
-                        glm::vec3 v = glm::lerp(u, d, (c.y - u.y) / (d.y - u.y));
-                        if (fabs(v.z - c.z) < maxError) {
-                            vertical = true;
-                        }
-                    }
-                    if (horizontal || vertical) {
-                        depth = c.z;
-                    } else {
-
-                        //store the refused point to process later
-                        depth = c.z;
-                        refused.emplace_back(toPoint(x, y, depth - offset));
-
-                        //mark edge points for wall validation
-                        if (up && !down) edges2d[std::pair<int, int>(u.x, u.y)] = u.z;
-                        if (!up && down) edges2d[std::pair<int, int>(d.x, d.y)] = d.z;
-                        if (left && !right) edges2d[std::pair<int, int>(l.x, l.y)] = l.z;
-                        if (!left && right) edges2d[std::pair<int, int>(r.x, r.y)] = r.z;
-                        continue;
-                    }
-                }
-
-                //filter depth noise
-                if (hasSecondary && depth > 0) {
-                    double filtered = smoothed.Millimeters(x, y) * 0.001f;
-                    if (filtered > 0 && fabs(depth - filtered) < maxError) {
-                        depth = filtered;
-                    }
-                }
-
-                //add point into output
-                if (depth > 0.05 + offset) {
-                    glm::vec4 p = toPoint(x, y, depth - offset);
-                    if (maxY < p.y) maxY = p.y;
-                    points.emplace_back(p);
-
-                    if (hasSecondary) {
-                        int dir = (int)glm::degrees(atan2(p.y - cam.y, p.x - cam.x));
-                        float dst = glm::distance(cam, glm::vec3(p));
-                        if (distances.find(dir) == distances.end()) {
-                            distances[dir] = dst;
-                        } else if (distances[dir] > dst) {
-                            distances[dir] = dst;
-                        }
-                        std::pair<int, int> key;
-                        key.first = dir;
-                        key.second = (int)(p.y * 10);
-                        if (distancesLocal.find(key) == distancesLocal.end()) {
-                            distancesLocal[key] = dst;
-                        } else if (distancesLocal[key] > dst) {
-                            distancesLocal[key] = dst;
-                        }
-                    }
-                }
-            }
+        points.reserve(extracted.size());
+        for (const Vec4& pt : extracted) {
+            points.emplace_back(pt.x, pt.y, pt.z, pt.w);
         }
-
-
-        //convert edge points into 3D space
-        std::vector<glm::vec3> edges3d;
-        for (std::pair<const std::pair<int, int>, double>& e : edges2d) {
-            int x = e.first.first;
-            int y = e.first.second;
-            double depth = e.second;
-            edges3d.emplace_back(toPoint(x, y, depth - offset));
-        }
-
-        //add wall points
-        for (glm::vec3& r : refused) {
-            bool ok = false;
-            glm::vec3 v(INT_MIN);
-            for (glm::vec3& p : edges3d) {
-                if ((r.y > p.y) && (r.y < maxY)) {
-                    float x = fabs(p.x - r.x);
-                    float z = fabs(p.z - r.z);
-                    if (x * x + z * z < maxError * maxError) {
-                        if (v.y < p.y) {
-                            ok = true;
-                            v = p;
-                        }
-                    }
-                }
-            }
-            if (ok) {
-                int dir = (int)glm::degrees(atan2(v.y - cam.y, v.x - cam.x));
-                if (distances.find(dir) != distances.end()) {
-                    float dst = glm::distance(cam, v);
-                    if ((distances[dir] - maxError < dst)) {
-                        std::pair<int, int> key;
-                        key.first = dir;
-                        key.second = (int)(r.y * 10);
-                        if (distancesLocal.find(key) == distancesLocal.end()) {
-                            points.emplace_back(r, 1.0f);
-                        } else if (distancesLocal[key] + maxError > dst) {
-                            points.emplace_back(r, 1.0f);
-                        }
-                    }
-                }
-            }
-        }
+        last_point_count_.store(static_cast<int>(points.size()), std::memory_order_relaxed);
     }
 }

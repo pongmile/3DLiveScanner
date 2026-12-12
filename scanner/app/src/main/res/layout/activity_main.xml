@@ -230,14 +230,40 @@
         <TextView
             android:id="@+id/info_left"
             android:textSize="14sp"
+            android:maxLines="1"
             android:layout_marginStart="6dp"
-            android:layout_weight="1"
-            android:layout_width="0dp"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content" />
+
+        <FrameLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp">
+
+            <TextView
+                android:id="@+id/info_depth"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
+                android:paddingTop="3dp"
+                android:paddingBottom="3dp"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:textSize="13sp"
+                android:fontFamily="sans-serif-medium"
+                android:textColor="@color/subtle"
+                android:background="@drawable/scan_tile"
+                android:visibility="gone" />
+        </FrameLayout>
 
         <TextView
             android:id="@+id/info_right"
             android:textSize="14sp"
+            android:maxLines="1"
             android:layout_marginEnd="6dp"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content" />

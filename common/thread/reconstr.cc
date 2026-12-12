@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <sstream>
 #include <unistd.h>
 
@@ -12,6 +13,16 @@ namespace oc {
 
     Reconstruction* g_reconstruction = nullptr;
 
+    static int ChooseReconstructionScale(int width, int height) {
+        if (width > 1000) {
+            if ((width % 6 == 0) && (height % 6 == 0)) return 3;
+            if ((width % 4 == 0) && (height % 4 == 0)) return 2;
+            if ((width % 3 == 0) && (height % 3 == 0)) return 3;
+            if ((width % 2 == 0) && (height % 2 == 0)) return 2;
+        }
+        return 1;
+    }
+
     void* ProcessDummy(void*) {
         usleep(100000);
         pthread_detach(g_reconstruction->threadId);
@@ -24,12 +35,19 @@ namespace oc {
         double best_accuracy = INT_MAX;
         glm::mat4 orig_mat = g_reconstruction->frame_viewmat;
         glm::mat4 best_mat = g_reconstruction->frame_viewmat;
+        if (!g_reconstruction->request_image || !g_reconstruction->rendered_image ||
+            (g_reconstruction->scene.static_meshes_.empty() && !g_reconstruction->rendered_depth)) {
+            g_reconstruction->Start(Reconstruction::RECONSTRUCTION);
+            pthread_detach(g_reconstruction->threadId);
+            return 0;
+        }
         Reconstruction::CVDescription camera = g_reconstruction->DetectFeatures(g_reconstruction->request_image);
         Reconstruction::CVDescription render = g_reconstruction->DetectFeatures(g_reconstruction->rendered_image);
         g_reconstruction->request_newprojection = false;
 
         //validate continuity
-        if (camera.keypoints.empty() || render.keypoints.empty()) {
+        if (camera.keypoints.empty() || render.keypoints.empty() ||
+            camera.descriptors.empty() || render.descriptors.empty()) {
             g_reconstruction->Start(Reconstruction::RECONSTRUCTION);
             pthread_detach(g_reconstruction->threadId);
             return 0;
@@ -41,16 +59,19 @@ namespace oc {
         float h = g_reconstruction->request_image->GetHeight();
         if (g_reconstruction->scene.static_meshes_.empty()) {
             glm::mat4 screen2world = glm::inverse(g_reconstruction->frame_pose[SCREEN_CAMERA]);
+            points3d.reserve(render.keypoints.size());
             for (cv::KeyPoint& p : render.keypoints) {
                 glm::vec4 depth = g_reconstruction->rendered_depth->GetColorRGBA(p.pt.x, p.pt.y);
                 float x = 2.0f * p.pt.x / w - 1.0f;
                 float y = 2.0f * p.pt.y / h - 1.0f;
                 float z = (depth.r + depth.g + depth.b) / 255.0f * 2.0f;
                 glm::vec4 v = screen2world * glm::vec4(x, y, z, 1.0f);
-                points3d.emplace_back(v / fabs(v.w));
+                float absW = fabs(v.w);
+                points3d.emplace_back(absW > 1e-6f ? glm::vec3(v) / absW : glm::vec3(0.0f));
             }
         } else {
             std::vector<glm::vec2> points2d;
+            points2d.reserve(render.keypoints.size());
             for (cv::KeyPoint& p : render.keypoints) {
                 points2d.emplace_back(p.pt.x, h - p.pt.y);
             }
@@ -72,21 +93,24 @@ namespace oc {
             }
         }
 
+        if (matches.empty()) {
+            g_reconstruction->request_matrix.clear();
+            g_reconstruction->Start(Reconstruction::RECONSTRUCTION);
+            pthread_detach(g_reconstruction->threadId);
+            return 0;
+        }
+
+        const size_t pointCount = std::min(points3d.size(), render.keypoints.size());
         while (true) {
-            while (true) {
-
-                //get next matrix
-                if (g_reconstruction->request_matrix.empty()) {
-                    break;
-                }
-                glm::mat4 matrix = g_reconstruction->request_matrix[0];
-                g_reconstruction->request_matrix.erase(g_reconstruction->request_matrix.begin());
-
+            for (const glm::mat4& matrix : g_reconstruction->request_matrix) {
                 //reproject CV descriptors
                 glm::mat4 m = g_reconstruction->scene.renderer->camera.projection * matrix;
-                for (int i = 0; i < points3d.size(); i++) {
+                for (size_t i = 0; i < pointCount; i++) {
                     glm::vec4 v = m * glm::vec4(points3d[i], 1);
-                    v /= fabs(v.w);
+                    float absW = fabs(v.w);
+                    if (absW > 1e-6f) {
+                        v /= absW;
+                    }
                     v = 0.5f * v + 0.5f;
                     render.keypoints[i].pt.x = v.x * w;
                     render.keypoints[i].pt.y = v.y * h;
@@ -101,6 +125,7 @@ namespace oc {
                     best_mat = matrix;
                 }
             }
+            g_reconstruction->request_matrix.clear();
 
             //apply value
             g_reconstruction->frame_pose = ARCoreService::GetPose(g_reconstruction->frame_calibration, best_mat);
@@ -136,7 +161,9 @@ namespace oc {
     void* ProcessReconstruction(void*) {
 
         //process camera calibration
-        int scale = g_reconstruction->frame_image->GetWidth() > 1000 ? 3 : 1;
+        const int imgW = g_reconstruction->frame_image->GetWidth();
+        const int imgH = g_reconstruction->frame_image->GetHeight();
+        const int scale = ChooseReconstructionScale(imgW, imgH);
         Tango3DR_CameraCalibration camera = g_reconstruction->GetCalibration(scale);
         Tango3DR_ReconstructionContext_setColorCalibration(g_reconstruction->scan.Context(), &camera);
 
@@ -152,10 +179,12 @@ namespace oc {
         g_reconstruction->render_mutex_.unlock();
 
         //get data in Tango3DR format
+        const uint32_t outW = static_cast<uint32_t>(imgW / scale);
+        const uint32_t outH = static_cast<uint32_t>(imgH / scale);
         Tango3DR_ImageBuffer t3dr_image;
-        t3dr_image.width = (uint32_t) g_reconstruction->frame_image->GetWidth() / scale;
-        t3dr_image.height = (uint32_t) g_reconstruction->frame_image->GetHeight() / scale;
-        t3dr_image.stride = (uint32_t) (g_reconstruction->frame_image->GetWidth()) / scale;
+        t3dr_image.width = outW;
+        t3dr_image.height = outH;
+        t3dr_image.stride = outW;
         t3dr_image.timestamp = g_reconstruction->frame_timestamp;
         t3dr_image.format = TANGO_3DR_HAL_PIXEL_FORMAT_YCrCb_420_SP;
         t3dr_image.data = g_reconstruction->frame_image->ExtractYUVDownscaled(scale);
@@ -207,6 +236,8 @@ namespace oc {
 
     Reconstruction::Reconstruction() {
         dataset = nullptr;
+        renderer = nullptr;
+        start = std::chrono::steady_clock::now();
         jumped = false;
         paused = true;
         tracked = false;
@@ -215,7 +246,7 @@ namespace oc {
         request_newprojection = true;
         t3dr_is_running_ = false;
 
-        sprintf(pose_feedback, "");
+        pose_feedback[0] = '\0';
         g_reconstruction = this;
         selector.Init(360, 640);
     }
@@ -241,14 +272,22 @@ namespace oc {
     }
 
     Reconstruction::CVDescription Reconstruction::DetectFeatures(Image* frame) {
-        cv::Mat mat(frame->GetHeight(), frame->GetWidth(), CV_8UC1);
-        for (int x = 0; x < frame->GetWidth(); x++) {
-            for (int y = 0; y < frame->GetHeight(); y++) {
-                glm::ivec4 color = frame->GetColorRGBA(x, y);
-                mat.at<uchar>(y, x) = (color.r + color.g + color.b) / 3;
+        CVDescription output;
+        if (!frame || frame->GetWidth() <= 0 || frame->GetHeight() <= 0) {
+            return output;
+        }
+        const int w = frame->GetWidth();
+        const int h = frame->GetHeight();
+        const unsigned char* src = frame->GetData();
+        cv::Mat mat(h, w, CV_8UC1);
+        for (int y = 0; y < h; ++y) {
+            const unsigned char* srcRow = src + static_cast<size_t>(y) * w * 4;
+            uchar* dstRow = mat.ptr<uchar>(y);
+            for (int x = 0; x < w; ++x) {
+                dstRow[x] = static_cast<uchar>((srcRow[0] + srcRow[1] + srcRow[2]) / 3);
+                srcRow += 4;
             }
         }
-        CVDescription output;
         detector->detect(mat, output.keypoints);
         if (!output.keypoints.empty()) {
             extractor->compute(mat, output.keypoints, output.descriptors);
@@ -258,6 +297,7 @@ namespace oc {
 
     double Reconstruction::GetAccuracy(std::vector<cv::DMatch>& matches, Reconstruction::CVDescription& a, Reconstruction::CVDescription& b) {
         std::vector<float> errors;
+        errors.reserve(matches.size());
         for (cv::DMatch& m : matches) {
             cv::Point2f p1 = a.keypoints[m.queryIdx].pt;
             cv::Point2f p2 = b.keypoints[m.trainIdx].pt;
@@ -269,7 +309,7 @@ namespace oc {
         double error = INT_MAX;
         if (!errors.empty()) {
             error = 0;
-            int size = errors.size() / 2;
+            int size = std::max(1, static_cast<int>(errors.size()) / 2);
             std::sort(errors.begin(), errors.end());
             for (int i = 0; i < size; i++) {
                 error += errors[i] / (float)size;
@@ -279,12 +319,15 @@ namespace oc {
     }
 
     Tango3DR_CameraCalibration Reconstruction::GetCalibration(int scale) {
-        float w = frame_image->GetWidth() / scale;
-        float h = frame_image->GetHeight() / scale;
+        if (scale < 1) scale = 1;
+        uint32_t iw = static_cast<uint32_t>(frame_image->GetWidth() / scale);
+        uint32_t ih = static_cast<uint32_t>(frame_image->GetHeight() / scale);
+        float w = static_cast<float>(iw);
+        float h = static_cast<float>(ih);
         Tango3DR_CameraCalibration camera;
         texturize.ApplyDistortion(camera, frame_distortion);
-        camera.width = (uint32_t) w;
-        camera.height = (uint32_t) h;
+        camera.width = iw;
+        camera.height = ih;
         camera.cx = fabs(w * (1.0f - frame_calibration[2][0]) / 2.0f);
         camera.cy = fabs(h * (1.0f - frame_calibration[2][1]) / 2.0f);
         camera.fx = fabs(w * frame_calibration[0][0] / 2.0f);
@@ -468,14 +511,16 @@ namespace oc {
             Tango3DR_Status ret;
             int count, width, height;
             dataset->ReadState(count, width, height, temp, temp, temp, temp);
-            int scale = width > 1000 ? 3 : 1;
+            int scale = ChooseReconstructionScale(width, height);
+            const uint32_t outW = static_cast<uint32_t>(width / scale);
+            const uint32_t outH = static_cast<uint32_t>(height / scale);
             texturize.SetCalibration(scan.Context(), dataset, scale);
             Tango3DR_ImageBuffer image;
-            image.width = (uint32_t) width / scale;
-            image.height = (uint32_t) height / scale;
-            image.stride = (uint32_t) width / scale;
+            image.width = outW;
+            image.height = outH;
+            image.stride = outW;
             image.format = TANGO_3DR_HAL_PIXEL_FORMAT_YCrCb_420_SP;
-            if (!applyTextures) image.data = new unsigned char[width / scale * height / scale * 2];
+            if (!applyTextures) image.data = new unsigned char[outW * outH * 2]();
             std::unordered_map<GridIndex, bool, GridIndexHasher> added;
             for (int i = 0; i < count; i++) {
                 std::ostringstream ss;
@@ -530,7 +575,7 @@ namespace oc {
             frame_index = count;
         }
         event_mutex_.lock();
-        sprintf(pose_feedback, "");
+        pose_feedback[0] = '\0';
         event_mutex_.unlock();
 
         render_mutex_.unlock();

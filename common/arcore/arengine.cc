@@ -252,7 +252,7 @@ namespace oc {
         HwArHitResultList_destroy(hits);
         HwArHitResult_destroy(hit);
         HwArPose_destroy(ar_pose);
-        return glm::vec3(INT_MAX);
+        return glm::vec3(float(INT_MAX));
     }
 
     Image* AREngine::GetDepthMap(bool confidence, bool increasing, int s) {

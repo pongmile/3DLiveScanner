@@ -229,7 +229,7 @@ void Texturize::RemoveBadFrames() {
         }
     }
 
-    LOGI("%d/%d frames used", frames.size(), g_frames.size());
+    LOGI("%zu/%zu frames used", frames.size(), g_frames.size());
 }
 
 void Texturize::WriteTextures() {

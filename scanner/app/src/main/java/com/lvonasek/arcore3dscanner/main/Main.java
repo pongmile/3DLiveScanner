@@ -33,6 +33,7 @@ import com.lvonasek.arcore3dscanner.R;
 import com.lvonasek.arcore3dscanner.sketchfab.OAuth;
 import com.lvonasek.arcore3dscanner.ui.AbstractActivity;
 import com.lvonasek.arcore3dscanner.ui.CommonDialogs;
+import com.lvonasek.arcore3dscanner.ui.ScanPreset;
 import com.lvonasek.arcore3dscanner.ui.Service;
 import com.lvonasek.gles.GLESSurfaceView;
 import com.lvonasek.record.Recorder;
@@ -188,16 +189,9 @@ public class Main extends AbstractActivity implements View.OnClickListener,
     ActivityManager.MemoryInfo memInfo = new ActivityManager.MemoryInfo();
     actManager.getMemoryInfo(memInfo);
     int MB = (int) (memInfo.totalMem / 1048576L);
-    int texture_max = Math.min(Math.max(1, MB / 512), 8);
-    switch (pref.getString(getString(R.string.pref_textures), "4")) {
-      case "1":
-        texture_max = 1;
-        break;
-      case "4":
-        texture_max = 4;
-        break;
-    }
-    int texture_res = 2048;
+    String texturesPref = pref.getString(getString(R.string.pref_textures), "4");
+    int texture_max = ScanPreset.recommendedMaxTextures(MB, texturesPref);
+    int texture_res = ScanPreset.recommendedTextureResolution(MB, texturesPref);
 
     String t = mToPostprocess != null ? mToPostprocess : getTempPath().getAbsolutePath();
     JNI.motionTrackingMessages = !isFaceModeOn(this);

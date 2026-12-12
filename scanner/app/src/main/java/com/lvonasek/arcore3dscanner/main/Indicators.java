@@ -12,6 +12,7 @@ import android.widget.TextView;
 
 import com.lvonasek.arcore3dscanner.R;
 import com.lvonasek.arcore3dscanner.ui.AbstractActivity;
+import com.lvonasek.arcore3dscanner.ui.ScanPreset;
 
 public final class Indicators implements Runnable {
     private static final int[] BATTERIES = {
@@ -24,6 +25,7 @@ public final class Indicators implements Runnable {
     private final AbstractActivity main;
     private final LinearLayout layout;
     private final TextView memory;
+    private final TextView depth;
     private final TextView battery;
     private final TextView log;
     private final View icon;
@@ -33,6 +35,7 @@ public final class Indicators implements Runnable {
         this.main = main;
         layout = main.findViewById(R.id.layout_info);
         memory = main.findViewById(R.id.info_left);
+        depth = main.findViewById(R.id.info_depth);
         battery = main.findViewById(R.id.info_right);
         log = main.findViewById(R.id.infolog);
         icon = main.findViewById(R.id.info_battery);
@@ -80,15 +83,17 @@ public final class Indicators implements Runnable {
         if (layout.isShown() && layout.getWindowVisibility() == View.VISIBLE) {
             activityManager.getMemoryInfo(memoryInfo);
             long free = memoryInfo.availMem / 1048576L;
-            memory.setText(free + " MB");
+            memory.setText(main.getString(R.string.memory_badge, free));
             memory.setContentDescription(main.getString(R.string.memory_available, free));
             memory.setTextColor(main.getColor(free < 400 ? R.color.warning_text : R.color.ink));
+
+            updateDepthBadge();
 
             int percent = getBatteryPercentage(main);
             battery.setVisibility(percent < 0 ? View.GONE : View.VISIBLE);
             icon.setVisibility(battery.getVisibility());
             if (percent >= 0) {
-                battery.setText(percent + "%");
+                battery.setText(main.getString(R.string.battery_badge, percent));
                 battery.setContentDescription(main.getString(R.string.battery_percent, percent));
                 battery.setTextColor(main.getColor(percent < 15 ? R.color.warning_text : R.color.ink));
                 icon.setBackgroundResource(BATTERIES[(percent + 9) / 20]);
@@ -96,6 +101,50 @@ public final class Indicators implements Runnable {
             updateText(JNI.getEvent(main.getResources()));
         }
         layout.postDelayed(this, 1000);
+    }
+
+    private void updateDepthBadge() {
+        if (depth == null) {
+            return;
+        }
+        int depthMode = 0;
+        int pointCount = 0;
+        try {
+            depthMode = JNI.getDepthMode();
+            pointCount = JNI.getPointCount();
+        } catch (UnsatisfiedLinkError ignored) {
+            // Native methods unavailable in non-AR mode or preview.
+        }
+        String modeLabel = getDepthModeLabel(depthMode);
+        String badgeText = pointCount > 0
+                ? main.getString(R.string.depth_badge_points, modeLabel, ScanPreset.formatPointCount(pointCount))
+                : modeLabel;
+        depth.setVisibility(View.VISIBLE);
+        if (!TextUtils.equals(depth.getText(), badgeText)) {
+            depth.setText(badgeText);
+        }
+        int colorRes;
+        if (depthMode >= 1 && pointCount > 0) {
+            colorRes = R.color.accent;
+        } else if (depthMode >= 1) {
+            colorRes = R.color.ink;
+        } else {
+            colorRes = R.color.subtle;
+        }
+        depth.setTextColor(main.getColor(colorRes));
+    }
+
+    private String getDepthModeLabel(int mode) {
+        switch (mode) {
+            case 3:
+                return main.getString(R.string.depth_mode_tof);
+            case 2:
+                return main.getString(R.string.depth_mode_auto);
+            case 1:
+                return main.getString(R.string.depth_mode_raw);
+            default:
+                return main.getString(R.string.depth_mode_sparse);
+        }
     }
 
     private void updateText(String text) {

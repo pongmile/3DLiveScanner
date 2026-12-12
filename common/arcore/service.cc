@@ -263,4 +263,14 @@ namespace oc {
         else
             return google->GetDepthMap(false, true, 1);
     }
+
+    int ARCoreService::GetDepthModeCode() const {
+        if (mode_ >= HUAWEI_SFM)
+            return mode_ == HUAWEI_TOF ? 3 : 0;
+        return google ? google->GetDepthModeCode() : 0;
+    }
+
+    int ARCoreService::GetLastPointCount() const {
+        return google ? google->GetLastPointCount() : 0;
+    }
 }

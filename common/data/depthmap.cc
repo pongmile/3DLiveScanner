@@ -1,3 +1,5 @@
+#include <cstdint>
+#include <vector>
 #include <png.h>
 #include <data/depthmap.h>
 
@@ -106,11 +108,10 @@ void Depthmap::FromPCL(Dataset* dataset, int poseIndex, bool fillHoles)
     glm::mat4 viewproj_mat = dataset->ReadPose(poseIndex)[SCREEN_CAMERA];
 
     //init variables
-    bool valid[width * height];
-    for (unsigned int i = 0; i < width * height; i++)
+    std::vector<uint8_t> valid(static_cast<size_t>(width) * static_cast<size_t>(height), 0);
+    for (unsigned int i = 0; i < static_cast<unsigned int>(width * height); i++)
     {
         depth[i] = 0;
-        valid[i] = false;
     }
 
     //convert point cloud into depthmap
@@ -135,7 +136,7 @@ void Depthmap::FromPCL(Dataset* dataset, int poseIndex, bool fillHoles)
                     {
                         depth[l * width + k] = value;
                         if ((x == k) && (y == l))
-                            valid[l * width + k] = true;
+                            valid[l * width + k] = 1;
                     }
                 }
             }
@@ -263,14 +264,14 @@ void Depthmap::WritePNG16(std::string filename)
     png_set_swap(png_ptr);
 
     // write image data
-    unsigned short int row[width];
+    std::vector<unsigned short int> row(static_cast<size_t>(width));
     for (int y = 0; y < height; y++)
     {
         for (int x = 0; x < width; x++)
         {
             row[x] = (unsigned short)glm::clamp((int)(depth[(y * width + x)] * DEPTHMAP_SCALE), 0, USHRT_MAX);
         }
-        png_write_row(png_ptr, (png_const_bytep)row);
+        png_write_row(png_ptr, reinterpret_cast<png_const_bytep>(row.data()));
     }
     png_write_end(png_ptr, NULL);
 

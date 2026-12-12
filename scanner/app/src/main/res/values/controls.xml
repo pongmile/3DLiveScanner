@@ -23,4 +23,22 @@
     <string name="scan_unavailable">The camera or AR service is unavailable. Install or update AR services and try again.</string>
     <string name="scan_failed">Operation failed. Any remaining scan data has been kept.</string>
     <string name="scan_storage">Scans are stored privately and removed when you uninstall the app. Share scans to keep a copy.</string>
+    <string name="scan_5mm">5 mm - Ultra detail</string>
+    <string name="preset_detail">Scan detail</string>
+    <string name="preset_ultra_chip">5 mm</string>
+    <string name="preset_fine_chip">1 cm</string>
+    <string name="preset_room_chip">2 cm</string>
+    <string name="preset_fast_chip">4 cm</string>
+    <string name="preset_ultra_summary">5 mm · 1 m max · Ultra object detail</string>
+    <string name="preset_fine_summary">1 cm · 2 m max · Small room &amp; objects</string>
+    <string name="preset_room_summary">2 cm · 4 m max · Standard indoor</string>
+    <string name="preset_fast_summary">4 cm · 4 m max · Large space / fast</string>
+    <string name="depth_mode_tof">ToF Depth</string>
+    <string name="depth_mode_auto">AR Depth</string>
+    <string name="depth_mode_raw">Raw Depth</string>
+    <string name="depth_mode_sparse">Sparse AR</string>
+    <string name="depth_badge_points">%1$s · %2$s pts</string>
+    <string name="memory_badge">%1$d MB</string>
+    <string name="battery_badge">%1$d%%</string>
+    <string name="navigate_back">Back</string>
 </resources>

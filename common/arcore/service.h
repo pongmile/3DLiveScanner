@@ -30,6 +30,10 @@ namespace oc {
             return google ? (mode_ != GOOGLE_FACE && !google->HasDepth()) : mode_ == HUAWEI_SFM;
         }
 
+        int GetDepthModeCode() const;
+
+        int GetLastPointCount() const;
+
         void Clear(bool detach = true);
 
         void OnPause();

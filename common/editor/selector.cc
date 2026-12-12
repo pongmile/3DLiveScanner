@@ -39,8 +39,8 @@ namespace oc {
     }
 
     glm::vec3 Selector::GetCenter(std::vector<Mesh> &mesh) {
-        glm::vec3 min = glm::vec3(INT_MAX, INT_MAX, INT_MAX);
-        glm::vec3 max = glm::vec3(INT_MIN, INT_MIN, INT_MIN);
+        glm::vec3 min = glm::vec3(float(INT_MAX), float(INT_MAX), float(INT_MAX));
+        glm::vec3 max = glm::vec3(float(INT_MIN), float(INT_MIN), float(INT_MIN));
         glm::vec3 p;
 
         for (Mesh& m : mesh) {
@@ -385,7 +385,7 @@ namespace oc {
         for (glm::vec2& p : points) {
             points2D.emplace_back(glm::ivec2(p.x, viewport_height - p.y));
             hits.push_back(invalid);
-            depths.push_back(INT_MAX);
+            depths.push_back(float(INT_MAX));
         }
 
         mode = Mode::ARRAY;

@@ -27,6 +27,10 @@ public class JNI
 
   public static native int getARStatus();
 
+  public static native int getDepthMode();
+
+  public static native int getPointCount();
+
   public static native void onDestroy();
 
   // Main render loop.

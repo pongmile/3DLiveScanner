@@ -23,6 +23,8 @@ namespace oc {
                                   bool distortion, bool offset, bool flashlight, int mode,
                                   bool clearing, std::string dataset);
         int GetARStatus() const { return ar_status; }
+        int GetDepthMode() const { return depth_mode; }
+        int GetPointCount() const { return point_count; }
         void OnSurfaceChanged(int width, int height, bool fullhd, int rotation);
         bool OnDrawFrame(bool facemode, float compassYaw, int viewmode, bool anchors, bool grid, bool smooth);
         bool OnDrawScan(glm::vec3 pos, bool zoomable);
@@ -69,6 +71,8 @@ namespace oc {
         //objects
         ARCoreService* ar;
         std::atomic<int> ar_status{0};
+        std::atomic<int> depth_mode{0};
+        std::atomic<int> point_count{0};
         Reconstruction reconstruction;
         Effector editor;
         Selector selector;

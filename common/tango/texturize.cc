@@ -1,4 +1,6 @@
+#include <cstdint>
 #include <sstream>
+#include <unordered_map>
 #include "data/file3d.h"
 #include "data/image.h"
 #include "gl/camera.h"
@@ -200,36 +202,42 @@ namespace oc {
             File3d(filename, false).ReadModel(INT_MAX, data);
             for (Mesh& m : data) {
                 if (m.image && m.imageOwner && m.vertices.size()) {
+                    const size_t pixelCount = static_cast<size_t>(m.image->GetWidth()) *
+                                              static_cast<size_t>(m.image->GetHeight());
+                    unsigned char* pixels = m.image->GetData();
+
                     //get color statistics
-                    std::map<int, int> colors;
-                    for (unsigned int x = 0; x < m.image->GetWidth(); x++) {
-                        for (unsigned int y = 0; y < m.image->GetHeight(); y++) {
-                            int c = m.image->GetColor(x, y);
-                            if (colors.find(c) == colors.end()) {
-                                colors[c] = 0;
-                            }
-                            colors[c]++;
-                        }
+                    std::unordered_map<uint32_t, int> colors;
+                    colors.reserve(4096);
+                    for (size_t i = 0; i < pixelCount; ++i) {
+                        const unsigned char* p = pixels + i * 4;
+                        const uint32_t c = static_cast<uint32_t>(p[0]) |
+                                           (static_cast<uint32_t>(p[1]) << 8) |
+                                           (static_cast<uint32_t>(p[2]) << 16);
+                        colors[c]++;
                     }
 
                     //get the most used color
-                    int best = 0;
+                    uint32_t best = 0;
                     int count = 0;
-                    for (std::map<int, int>::const_iterator it = colors.begin(); it != colors.end(); ++it) {
-                        if (count < it->second) {
-                            count = it->second;
-                            best = it->first;
+                    for (const std::pair<const uint32_t, int>& entry : colors) {
+                        if (count < entry.second) {
+                            count = entry.second;
+                            best = entry.first;
                         }
                     }
 
                     //replace color with transparency
-                    glm::ivec4 transparent(128, 128, 128, 0);
-                    for (unsigned int x = 0; x < m.image->GetWidth(); x++) {
-                        for (unsigned int y = 0; y < m.image->GetHeight(); y++) {
-                            int c = m.image->GetColor(x, y);
-                            if (c == best) {
-                                m.image->DrawPixel(x, y, transparent);
-                            }
+                    const unsigned char bestR = static_cast<unsigned char>(best & 0xFFu);
+                    const unsigned char bestG = static_cast<unsigned char>((best >> 8) & 0xFFu);
+                    const unsigned char bestB = static_cast<unsigned char>((best >> 16) & 0xFFu);
+                    for (size_t i = 0; i < pixelCount; ++i) {
+                        unsigned char* p = pixels + i * 4;
+                        if (p[0] == bestR && p[1] == bestG && p[2] == bestB) {
+                            p[0] = 128;
+                            p[1] = 128;
+                            p[2] = 128;
+                            p[3] = 0;
                         }
                     }
 

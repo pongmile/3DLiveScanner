@@ -1,5 +1,6 @@
 package com.lvonasek.arcore3dscanner.ui;
 
+import android.app.Dialog;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.preference.CheckBoxPreference;
@@ -7,8 +8,12 @@ import android.preference.ListPreference;
 import android.preference.Preference;
 import android.preference.PreferenceActivity;
 import android.preference.PreferenceScreen;
+import android.view.View;
+import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
@@ -20,7 +25,14 @@ public class Settings extends PreferenceActivity {
   public void onCreate(Bundle savedInstanceState) {
     super.onCreate(savedInstanceState);
     overridePendingTransition(android.R.anim.slide_in_left, android.R.anim.fade_out);
+    setContentView(R.layout.activity_settings);
     addPreferencesFromResource(R.xml.settings);
+
+    View back = findViewById(R.id.settings_back);
+    if (back != null) {
+      back.setOnClickListener(v -> finish());
+    }
+    setStyle(getWindow());
   }
 
   @Override
@@ -35,72 +47,139 @@ public class Settings extends PreferenceActivity {
     setStyle(getWindow());
 
     //set depth sensor settings
-    ((CheckBoxPreference)findPreference(getString(R.string.pref_depth))).setChecked(AbstractActivity.isTofOn(this));
-    findPreference(getString(R.string.pref_depth)).setEnabled(AbstractActivity.isTofSupported(this));
+    Preference depthPref = findPreference(getString(R.string.pref_depth));
+    if (depthPref instanceof CheckBoxPreference) {
+      ((CheckBoxPreference) depthPref).setChecked(AbstractActivity.isTofOn(this));
+      depthPref.setEnabled(AbstractActivity.isTofSupported(this));
+    }
 
     //update items
-    keepUpdated((ListPreference) findPreference(getString(R.string.pref_resolution)));
+    Preference resolutionPref = findPreference(getString(R.string.pref_resolution));
+    if (resolutionPref instanceof ListPreference) {
+      keepUpdated((ListPreference) resolutionPref);
+    }
 
     //visual updates
-    findPreference("src_hardware").setOnPreferenceClickListener(fixBackground);
-    findPreference("src_realtime").setOnPreferenceClickListener(fixBackground);
-    findPreference("src_parameters").setOnPreferenceClickListener(fixBackground);
-    findPreference("src_postprocess").setOnPreferenceClickListener(fixBackground);
-    findPreference("src_visualisations").setOnPreferenceClickListener(fixBackground);
+    bindSubScreen("src_hardware");
+    bindSubScreen("src_realtime");
+    bindSubScreen("src_parameters");
+    bindSubScreen("src_postprocess");
+    bindSubScreen("src_visualisations");
+  }
+
+  private void bindSubScreen(String key) {
+    Preference pref = findPreference(key);
+    if (pref != null) {
+      pref.setOnPreferenceClickListener(fixBackground);
+    }
   }
 
   private void keepUpdated(ListPreference pref) {
     if (pref.isEnabled()) {
-
       CharSequence[] texts = pref.getEntries();
       CharSequence[] values = pref.getEntryValues();
       pref.setOnPreferenceChangeListener((preference, newValue) -> {
+        String selected = newValue == null ? "" : newValue.toString();
         for (int i = 0; i < values.length; i++) {
-          if (values[i].toString().compareTo((String)newValue) == 0) {
+          if (values[i].toString().compareTo(selected) == 0) {
             pref.setSummary(texts[i]);
             return true;
           }
         }
-        pref.setSummary((String)newValue);
+        pref.setSummary(selected);
         return true;
       });
 
-      String newValue = pref.getValue();
-      for (int i = 0; i < values.length; i++) {
-        if (values[i].toString().compareTo(newValue) == 0) {
-          pref.setSummary(texts[i]);
-          return;
+      String currentValue = pref.getValue();
+      if (currentValue != null) {
+        for (int i = 0; i < values.length; i++) {
+          if (values[i].toString().compareTo(currentValue) == 0) {
+            pref.setSummary(texts[i]);
+            return;
+          }
         }
+        pref.setSummary(currentValue);
       }
-      pref.setSummary(newValue);
     } else {
       pref.setSummary("");
     }
   }
 
   private int getNavigationBarColor() {
-    return Color.argb(255, 32, 32, 32);
+    return getColor(R.color.canvas);
   }
 
   private int getStatusBarColor() {
-    return Color.argb(255, 48, 48, 48);
+    return getColor(R.color.canvas);
   }
 
   protected void setStyle(Window window) {
+    if (window == null) {
+      return;
+    }
     window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     window.setBackgroundDrawable(getDrawable(com.lvonasek.arcore3dscanner.R.drawable.background_settings));
-    window.setStatusBarColor(getStatusBarColor());
-    window.setNavigationBarColor(getNavigationBarColor());
+    int statusBarColor = getStatusBarColor();
+    int navigationBarColor = getNavigationBarColor();
+    window.setStatusBarColor(statusBarColor);
+    window.setNavigationBarColor(navigationBarColor);
     WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, window.getDecorView());
-    controller.setAppearanceLightStatusBars(Color.red(getStatusBarColor()) > 128);
-    controller.setAppearanceLightNavigationBars(Color.red(getNavigationBarColor()) > 128);
+    controller.setAppearanceLightStatusBars(Color.red(statusBarColor) > 128);
+    controller.setAppearanceLightNavigationBars(Color.red(navigationBarColor) > 128);
     AbstractActivity.applyInsets(window);
   }
 
+  private void attachDialogHeader(Dialog dialog, CharSequence title) {
+    View contentView = dialog.findViewById(android.R.id.content);
+    if (!(contentView instanceof ViewGroup)) {
+      return;
+    }
+    ViewGroup content = (ViewGroup) contentView;
+    if (content.findViewById(R.id.settings_back) != null || content.getChildCount() != 1) {
+      return;
+    }
+    View existing = content.getChildAt(0);
+    content.removeViewAt(0);
+
+    View wrapper = getLayoutInflater().inflate(R.layout.activity_settings, content, false);
+    if (wrapper instanceof ViewGroup) {
+      ViewGroup container = (ViewGroup) wrapper;
+      View placeholderList = container.findViewById(android.R.id.list);
+      if (placeholderList != null) {
+        container.removeView(placeholderList);
+      }
+      LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+          ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+      container.addView(existing, params);
+      content.addView(container);
+
+      View back = container.findViewById(R.id.settings_back);
+      if (back != null) {
+        back.setOnClickListener(v -> dialog.dismiss());
+      }
+      TextView heading = container.findViewById(R.id.settings_title);
+      if (heading != null && title != null) {
+        heading.setText(title);
+      }
+    } else {
+      content.addView(existing);
+    }
+  }
+
   protected Preference.OnPreferenceClickListener fixBackground = preference -> {
-    PreferenceScreen a = (PreferenceScreen) preference;
-    setStyle(a.getDialog().getWindow());
+    if (!(preference instanceof PreferenceScreen)) {
+      return false;
+    }
+    Dialog dialog = ((PreferenceScreen) preference).getDialog();
+    if (dialog == null) {
+      return false;
+    }
+    Window window = dialog.getWindow();
+    if (window != null) {
+      attachDialogHeader(dialog, preference.getTitle());
+      setStyle(window);
+    }
     return false;
   };
 }

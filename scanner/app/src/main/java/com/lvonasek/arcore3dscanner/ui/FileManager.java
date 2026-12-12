@@ -8,6 +8,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.Bundle;
@@ -385,8 +386,61 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
     AlertDialog.Builder builder = new AlertDialog.Builder(this);
     builder.setView(R.layout.dialog_scan);
     Dialog dialog = builder.create();
-    dialog.getWindow().setBackgroundDrawable(getDrawable(R.drawable.background_dialog));
+    if (dialog.getWindow() != null) {
+      dialog.getWindow().setBackgroundDrawable(getDrawable(R.drawable.background_dialog));
+    }
     dialog.show();
+
+    SharedPreferences pref = PreferenceManager.getDefaultSharedPreferences(FileManager.this);
+    final ScanPreset[] selectedPreset = {
+        ScanPreset.fromResolution(
+            pref.getString(getString(R.string.pref_resolution), ScanPreset.DEFAULT_RESOLUTION))
+    };
+
+    TextView[] chips = {
+        dialog.findViewById(R.id.preset_ultra),
+        dialog.findViewById(R.id.preset_fine),
+        dialog.findViewById(R.id.preset_room),
+        dialog.findViewById(R.id.preset_fast)
+    };
+    ScanPreset[] presets = {
+        ScanPreset.ULTRA,
+        ScanPreset.FINE,
+        ScanPreset.ROOM,
+        ScanPreset.FAST
+    };
+    int[] summaries = {
+        R.string.preset_ultra_summary,
+        R.string.preset_fine_summary,
+        R.string.preset_room_summary,
+        R.string.preset_fast_summary
+    };
+    TextView presetSummary = dialog.findViewById(R.id.preset_summary);
+
+    Runnable updatePresetUi = () -> {
+      for (int i = 0; i < chips.length; i++) {
+        TextView chip = chips[i];
+        if (chip == null) continue;
+        boolean selected = presets[i] == selectedPreset[0];
+        chip.setSelected(selected);
+        chip.setBackgroundResource(selected ? R.drawable.scan_chip_selected : R.drawable.scan_chip);
+        chip.setTextColor(getColor(selected ? R.color.canvas : R.color.ink));
+        chip.setTypeface(null, selected ? Typeface.BOLD : Typeface.NORMAL);
+        if (selected && presetSummary != null) {
+          presetSummary.setText(summaries[i]);
+        }
+      }
+    };
+    for (int i = 0; i < chips.length; i++) {
+      TextView chip = chips[i];
+      if (chip == null) continue;
+      final ScanPreset preset = presets[i];
+      chip.setOnClickListener(v -> {
+        selectedPreset[0] = preset;
+        updatePresetUi.run();
+      });
+    }
+    updatePresetUi.run();
 
     ArrayList<Drawable> icons = new ArrayList<>();
     ArrayList<String> values = new ArrayList<>();
@@ -401,7 +455,6 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
       }
     }
 
-    SharedPreferences pref = PreferenceManager.getDefaultSharedPreferences(FileManager.this);
     ArrayAdapterWithIcons adapter = new ArrayAdapterWithIcons(this, values, icons);
     GridView list = dialog.findViewById(R.id.list);
     list.setAdapter(adapter);
@@ -412,16 +465,26 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
       String mode = values.get(index);
       SharedPreferences.Editor e = pref.edit();
       if (mode.compareTo(getString(R.string.mode_dataset)) == 0) {
+        selectedPreset[0].applyTo(e,
+            getString(R.string.pref_resolution),
+            getString(R.string.pref_limit),
+            getString(R.string.pref_noise),
+            getString(R.string.pref_fullhd));
         e.putBoolean(getString(R.string.pref_later), true);
         e.putString(getString(R.string.pref_mode), "realtime");
       } else if (mode.compareTo(getString(R.string.mode_face)) == 0) {
         e.putBoolean(getString(R.string.pref_later), false);
         e.putString(getString(R.string.pref_mode), "face");
       } else if (mode.compareTo(getString(R.string.mode_realtime)) == 0) {
+        selectedPreset[0].applyTo(e,
+            getString(R.string.pref_resolution),
+            getString(R.string.pref_limit),
+            getString(R.string.pref_noise),
+            getString(R.string.pref_fullhd));
         e.putBoolean(getString(R.string.pref_later), false);
         e.putString(getString(R.string.pref_mode), "realtime");
       }
-      e.commit();
+      e.apply();
 
       startActivity(new Intent(FileManager.this, Main.class));
     });
@@ -466,7 +529,7 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
 
     SharedPreferences.Editor e = PreferenceManager.getDefaultSharedPreferences(this).edit();
     e.putInt(getString(R.string.pref_layout), count);
-    e.commit();
+    e.apply();
   }
 
   public void setOptions(int size) {
