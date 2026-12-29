@@ -43,6 +43,13 @@ namespace oc {
 
         void InitializeGlContent();
 
+        void ReleaseGlContent();
+
+        // Remembers the current mapping of the camera texture for DrawCapture.
+        void SaveCaptureGeometry(const ArSession *session, const ArFrame *frame);
+
+        void DrawCapture(int w, int h);
+
         unsigned char Convert(int depth, int index);
 
         void DrawARCore(const ArSession *session, const ArFrame *frame, Effect effect, int w = 0, int h = 0);
@@ -64,7 +71,7 @@ namespace oc {
     private:
         glm::ivec2 Axis(glm::vec2 v);
 
-        void Draw(Effect effect, int w, int h);
+        void Draw(Effect effect, int w, int h, const float* uvs);
 
         GLSL *shader_program_ = nullptr;
         GLuint texture_id_ = 0;
@@ -75,6 +82,7 @@ namespace oc {
         glm::ivec2 dx, dy;
         float minX, minY, maxX, maxY;
         float transformed_uvs_[8];
+        float capture_uvs_[8];
         bool aabb_initialized_ = false;
         bool uvs_initialized_ = false;
         NightVisionScheme scheme = WHITE2RED;

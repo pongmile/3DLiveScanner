@@ -105,8 +105,8 @@ namespace oc {
         }
     }
 
-    ARCore::ARCore(void *env, void *context, bool faceMode, bool depthCamera)
-        : face_mode_(faceMode) {
+    ARCore::ARCore(void *env, void *context, bool faceMode, bool depthCamera, bool floorAssist)
+        : face_mode_(faceMode), floor_assist_(floorAssist && !faceMode) {
 #ifndef ARCORE_BACKPORT
         if (!env || !context) return;
         status_ = ArSession_create(env, context, &ar_session_);
@@ -131,7 +131,8 @@ namespace oc {
 
         ArConfig* config = nullptr;
         ArConfig_create(ar_session_, &config);
-        ArConfig_setPlaneFindingMode(ar_session_, config, AR_PLANE_FINDING_MODE_DISABLED);
+        ArConfig_setPlaneFindingMode(ar_session_, config, floor_assist_ ?
+            AR_PLANE_FINDING_MODE_HORIZONTAL : AR_PLANE_FINDING_MODE_DISABLED);
         ArConfig_setUpdateMode(ar_session_, config, AR_UPDATE_MODE_BLOCKING);
         if (faceMode) {
             ArConfig_setFocusMode(ar_session_, config, AR_FOCUS_MODE_FIXED);
@@ -190,6 +191,7 @@ namespace oc {
         ar_zero_.second = nullptr;
         has_coordinate_system_ = false;
         lastDepthTimestamp = -1;
+        depth_missing_ = false;
         points.clear();
         last_point_count_.store(0, std::memory_order_relaxed);
     }
@@ -199,23 +201,31 @@ namespace oc {
         resumed_ = frame_ready_ = false;
     }
 
-    void ARCore::OnResume() {
-        if (!ar_frame_ || resumed_) return;
+    bool ARCore::OnResume() {
+        if (!ar_frame_) return false;
+        if (resumed_) return true;
         status_ = ArSession_resume(ar_session_);
         if (status_ != AR_SUCCESS) {
             LOGE("ArSession_resume failed: %d", status_);
-            return;
+            return false;
         }
         resumed_ = true;
         camera.InitializeGlContent();
         texture_initialized_ = false;
         lastDepthTimestamp = -1;
+        return true;
+    }
+
+    void ARCore::OnContextLost() {
+        camera.ReleaseGlContent();
+        texture_initialized_ = frame_ready_ = false;
     }
 
     void ARCore::OnDisplayGeometryChanged(int display_rotation, int width, int height) {
         if (!ar_session_ || width <= 0 || height <= 0) return;
         viewportWidth = width;
         viewportHeight = height;
+        display_geometry_ = glm::ivec3(display_rotation, width, height);
         ArSession_setDisplayGeometry(ar_session_, display_rotation, width, height);
     }
 
@@ -305,8 +315,20 @@ namespace oc {
         ArCamera_getViewMatrix(ar_session_, ar_camera, glm::value_ptr(view_mat));
         ArCamera_getProjectionMatrix(ar_session_, ar_camera, 0.001f, 100.f,
                                        glm::value_ptr(projection_mat));
-        view_mat = view_mat * GetZeroTransform();
+        ArPose* sensor_pose = nullptr;
+        ArPose_create(ar_session_, nullptr, &sensor_pose);
+        ArCamera_getPose(ar_session_, ar_camera, sensor_pose);
+        const glm::mat4 sensor_view = glm::inverse(GetMatrix(sensor_pose));
+        ArPose_destroy(sensor_pose);
         ArCamera_release(ar_camera);
+
+        const glm::mat4 display_view = view_mat;
+        const glm::mat4 zero = GetZeroTransform();
+        view_mat = display_view * zero;
+        sensor_view_mat = sensor_view * zero;
+        if (face_mode_ || tracking == AR_TRACKING_STATE_TRACKING) {
+            UpdateCapture(display_view, sensor_view);
+        }
 
         if (face_mode_) {
             return true;
@@ -317,6 +339,23 @@ namespace oc {
         } else {
             return true;
         }
+    }
+
+    void ARCore::UpdateCapture(const glm::mat4& displayView, const glm::mat4& sensorView) {
+        if (!capture_locked_ || capture_geometry_ == display_geometry_) {
+            capture_geometry_ = display_geometry_;
+            capture_projection_ = projection_mat;
+            capture_view_ = view_mat;
+            // The rotation between the camera sensor and the display which the images follow.
+            sensor_to_capture_ = displayView * glm::inverse(sensorView);
+            camera.SaveCaptureGeometry(ar_session_, ar_frame_);
+        } else {
+            capture_view_ = sensor_to_capture_ * sensor_view_mat;
+        }
+    }
+
+    void ARCore::RenderCapture(int w, int h) {
+        if (frame_ready_) camera.DrawCapture(w, h);
     }
 
     void ARCore::RenderCamera(ARCoreCamera::Effect effect, int scale) {
@@ -472,6 +511,8 @@ namespace oc {
         ArHitResultList* hits = 0;
         ArHitResult_create(ar_session_, &hit);
         ArHitResultList_create(ar_session_, &hits);
+        // A clean glossy floor might not provide a single point, hold on to its plane then.
+        for (int pass = 0; pass < (floor_assist_ ? 2 : 1) && !valid; pass++)
         for (float x = 0.25f; x <= 0.75f; x += 0.5f) {
             for (float y = 0.25f; y <= 0.75f; y += 0.5f) {
                 ArFrame_hitTest(ar_session_, ar_frame_, viewportWidth * x, viewportHeight * y, hits);
@@ -482,9 +523,17 @@ namespace oc {
                     ArHitResult_acquireTrackable(ar_session_, hit, &trackable);
                     ArTrackableType type = AR_TRACKABLE_NOT_VALID;
                     ArTrackable_getType(ar_session_, trackable, &type);
-                    if (type == AR_TRACKABLE_POINT || type == AR_TRACKABLE_DEPTH_POINT) {
+                    ArHitResult_getHitPose(ar_session_, hit, ar_pose);
+                    bool usable = type == AR_TRACKABLE_POINT || type == AR_TRACKABLE_DEPTH_POINT;
+                    if (pass > 0) {
+                        int32_t inside = 0;
+                        if (type == AR_TRACKABLE_PLANE) {
+                            ArPlane_isPoseInPolygon(ar_session_, ArAsPlane(trackable), ar_pose, &inside);
+                        }
+                        usable = inside != 0;
+                    }
+                    if (usable) {
 
-                        ArHitResult_getHitPose(ar_session_, hit, ar_pose);
                         ArPose_getPoseRaw(ar_session_, ar_pose, data);
                         glm::vec3 position(data[4], data[5], data[6]);
 
@@ -497,7 +546,10 @@ namespace oc {
                             pos.z = static_cast<int>(position.z / density);
                             valid = true;
                             if (ar_anchor_list.find(pos) == ar_anchor_list.end()) {
-                                ArStatus ret = ArHitResult_acquireNewAnchor(ar_session_, hit, &ar_anchor_);
+                                // An anchor attached to a plane would move whenever ARCore refines it.
+                                ArStatus ret = pass > 0 ?
+                                    ArSession_acquireNewAnchor(ar_session_, ar_pose, &ar_anchor_) :
+                                    ArHitResult_acquireNewAnchor(ar_session_, hit, &ar_anchor_);
                                 if (ret == AR_SUCCESS) {
                                     if (ar_zero_.second == 0) {
                                         ar_zero_.first = pos;
@@ -642,6 +694,53 @@ namespace oc {
 #endif
     }
 
+    std::vector<SupportPlane> ARCore::GetSupportPlanes() {
+        std::vector<SupportPlane> output;
+        int32_t size = 0;
+        ArPose* pose = nullptr;
+        ArTrackableList* list = nullptr;
+        ArPose_create(ar_session_, nullptr, &pose);
+        ArTrackableList_create(ar_session_, &list);
+        ArSession_getAllTrackables(ar_session_, AR_TRACKABLE_PLANE, list);
+        ArTrackableList_getSize(ar_session_, list, &size);
+        const glm::mat4 zero = glm::inverse(GetZeroTransform());
+        for (int32_t i = 0; i < size; i++) {
+            ArTrackable* trackable = nullptr;
+            ArTrackableList_acquireItem(ar_session_, list, i, &trackable);
+            ArPlane* plane = ArAsPlane(trackable);
+            ArTrackingState state = AR_TRACKING_STATE_STOPPED;
+            ArTrackable_getTrackingState(ar_session_, trackable, &state);
+            ArPlaneType type = AR_PLANE_VERTICAL;
+            ArPlane_getType(ar_session_, plane, &type);
+            ArPlane* parent = nullptr;
+            ArPlane_acquireSubsumedBy(ar_session_, plane, &parent);
+            int32_t count = 0;
+            ArPlane_getPolygonSize(ar_session_, plane, &count);
+            if (state == AR_TRACKING_STATE_TRACKING && !parent && count >= 6 &&
+                type == AR_PLANE_HORIZONTAL_UPWARD_FACING) {
+                std::vector<float> polygon(static_cast<size_t>(count));
+                ArPlane_getPolygon(ar_session_, plane, polygon.data());
+                ArPlane_getCenterPose(ar_session_, plane, pose);
+                const glm::mat4 m = zero * GetMatrix(pose);
+                SupportPlane support;
+                support.center = {m[3].x, m[3].y, m[3].z};
+                support.axisX = {m[0].x, m[0].y, m[0].z};
+                support.normal = {m[1].x, m[1].y, m[1].z};
+                support.axisZ = {m[2].x, m[2].y, m[2].z};
+                support.polygon.reserve(polygon.size() / 2);
+                for (size_t j = 0; j + 1 < polygon.size(); j += 2) {
+                    support.polygon.push_back({polygon[j], polygon[j + 1]});
+                }
+                output.push_back(support);
+            }
+            if (parent) ArTrackable_release(ArAsTrackable(parent));
+            ArTrackable_release(trackable);
+        }
+        ArTrackableList_destroy(list);
+        ArPose_destroy(pose);
+        return output;
+    }
+
     void ARCore::UpdateFeaturePoints() {
         points.clear();
         if (!frame_ready_ || !UpdateAnchor()) return;
@@ -712,8 +811,19 @@ namespace oc {
             has_depth_sensor ? 32 : 128
         };
 
+        std::vector<SupportPlane> planes;
+        int floor = -1;
+        if (floor_assist_) {
+            planes = GetSupportPlanes();
+            floor = SelectSupportPlane(planes, basis, depthWidth, depthHeight);
+        }
+
         std::vector<Vec4> extracted;
-        ExtractDepthPoints(raw, scores, hasSecondary ? &smoothed : nullptr, basis, params, extracted);
+        ExtractDepthPoints(raw, scores, hasSecondary ? &smoothed : nullptr, basis, params, extracted,
+                           floor >= 0 ? &planes[static_cast<size_t>(floor)] : nullptr);
+        const int step = ComputeDepthStep(depthWidth, resolution);
+        depth_missing_ = extracted.size() * 8 < static_cast<size_t>(depthWidth / step) *
+                                                static_cast<size_t>(depthHeight / step);
 
         points.reserve(extracted.size());
         for (const Vec4& pt : extracted) {

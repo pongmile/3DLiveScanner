@@ -30,6 +30,12 @@ public class GLESSurfaceView extends SurfaceView implements SurfaceHolder.Callba
     mRenderer = renderer;
   }
 
+  // Changes whenever GL objects created before do not exist anymore.
+  public static int getContextGeneration()
+  {
+    return EGLHelper.getContextGeneration();
+  }
+
   public void surfaceCreated(SurfaceHolder holder)
   {
     mGLThread.surfaceCreated();

@@ -3,7 +3,7 @@
 
 namespace oc {
 
-    ARCoreService::ARCoreService(void *env, void *context, Mode mode, bool flashlight) {
+    ARCoreService::ARCoreService(void *env, void *context, Mode mode, bool flashlight, bool floorAssist) {
         renderer = new GLRenderer();
         google = nullptr;
         huawei = nullptr;
@@ -12,7 +12,7 @@ namespace oc {
         if (mode >= HUAWEI_SFM)
             huawei = new AREngine(env, context, mode == Mode::HUAWEI_TOF, mode == Mode::HUAWEI_FACE, flashlight);
         else
-            google = new ARCore(env, context, mode == Mode::GOOGLE_FACE, mode == Mode::GOOGLE_TOF);
+            google = new ARCore(env, context, mode == Mode::GOOGLE_FACE, mode == Mode::GOOGLE_TOF, floorAssist);
     }
 
     ARCoreService::~ARCoreService() {
@@ -38,12 +38,18 @@ namespace oc {
             google->OnPause();
     }
 
-    void ARCoreService::OnResume() {
+    bool ARCoreService::OnResume() {
         last_diff = -1;
-        if (mode_ >= HUAWEI_SFM)
+        if (mode_ >= HUAWEI_SFM) {
             huawei->OnResume();
-        else
-            google->OnResume();
+            return true;
+        }
+        return google->OnResume();
+    }
+
+    void ARCoreService::OnContextLost() {
+        renderer->Release();
+        if (google) google->OnContextLost();
     }
 
     void ARCoreService::OnDisplayGeometryChanged(int display_rotation, int width, int height, bool fullhd) {
@@ -84,7 +90,9 @@ namespace oc {
             output = google->Process(update);
 
         if (output) {
-            glm::mat4 matrix = GetPose()[COLOR_CAMERA];
+            // A rotation of the display is not a motion of the camera.
+            glm::mat4 view = google ? google->GetSensorView() : GetView();
+            glm::mat4 matrix = GetPose(GetProjection(), view)[COLOR_CAMERA];
             glm::vec3 pos = glm::vec3(matrix[3][0], matrix[3][1], matrix[3][2]);
             glm::quat rot = glm::quat_cast(matrix);
 
@@ -138,6 +146,29 @@ namespace oc {
         renderer->rWidth = w;
         renderer->rHeight = h;
         return output;
+    }
+
+    Image *ARCoreService::GetCaptureImage() {
+        if (!renderer->Init(renderer->width, renderer->height, renderer->rWidth, renderer->rHeight))
+            return nullptr;
+        if (!google) return GetImage();
+
+        renderer->Rtt(true);
+        google->RenderCapture(renderer->rWidth, renderer->rHeight);
+        renderer->Rtt(false);
+        return renderer->ReadRtt();
+    }
+
+    std::vector<glm::mat4> ARCoreService::GetCapturePose() {
+        return GetPose(GetCaptureProjection(), GetCaptureView());
+    }
+
+    glm::mat4 ARCoreService::GetCaptureProjection() {
+        return google ? google->GetCaptureProjection() : GetProjection();
+    }
+
+    glm::mat4 ARCoreService::GetCaptureView() {
+        return google ? google->GetCaptureView() : GetView();
     }
 
     ARCoreService::Mode ARCoreService::GetMode() {

@@ -4,6 +4,9 @@
 namespace oc {
 
     Scene::Scene() : color_vertex_shader(0),
+                     depth_shader(0),
+                     mixed_shader(0),
+                     renderer(0),
                      showNormals(false),
                      projectTexture(-1),
                      lastGrid(0),
@@ -24,10 +27,23 @@ namespace oc {
             delete textured_shader;
     }
 
+    void Scene::ReleaseGl() {
+        delete color_vertex_shader;
+        delete depth_shader;
+        delete mixed_shader;
+        delete textured_shader;
+        color_vertex_shader = depth_shader = mixed_shader = textured_shader = 0;
+        projectTexture = -1;
+        for (Mesh& mesh : static_meshes_) {
+            if (mesh.image) mesh.image->SetTexture(-1);
+        }
+        Image::TexturesToDelete();
+    }
+
     void Scene::SetupViewPort(int w, int h) {
-        glViewport(0, 0, w, h);
-        renderer = new GLRenderer();
-        renderer->Init(w, h, w, h);
+        //this is called on every rotation or fold, the renderer has to be reused
+        if (!renderer) renderer = new GLRenderer();
+        renderer->Resize(w, h);
     }
 
     void Scene::BindDepthShader() {
@@ -42,6 +58,8 @@ namespace oc {
             mixed_shader = new GLSL(MixedVertexShader(), MixedFragmentShader());
 
         if (showNormals || projectTexture < 0) {
+            if (!color_vertex_shader)
+                color_vertex_shader = new GLSL(ColorVertexShader(), ColorFragmentShader());
             color_vertex_shader->Bind();
         } else {
             glActiveTexture(GL_TEXTURE1);

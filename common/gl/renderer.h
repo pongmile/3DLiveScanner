@@ -29,8 +29,21 @@ namespace oc {
          * @param h is screen height
          * @param rw is RTT width
          * @param rh is RTT height
+         * @return false if the frame buffer could not be created, calling Init again is safe
          */
-        void Init(int w, int h, int rw, int rh);
+        bool Init(int w, int h, int rw, int rh);
+
+        /**
+         * @brief Resize updates the screen dimension without touching the frame buffer
+         * @param w is screen width
+         * @param h is screen height
+         */
+        void Resize(int w, int h);
+
+        /**
+         * @brief Release destroys all GL objects
+         */
+        void Release() { Cleanup(); }
 
         /**
          * @brief Gets CPU access to texture

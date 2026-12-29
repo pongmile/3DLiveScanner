@@ -1,5 +1,8 @@
 package com.lvonasek.gles;
 
+import android.os.Looper;
+import android.os.SystemClock;
+
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 
@@ -9,6 +12,14 @@ import javax.microedition.khronos.opengles.GL10;
 
 class GLESThread extends Thread
 {
+  // The UI thread may not wait for long, the system closes applications which do not respond.
+  // A frame can take seconds when the camera is starting or when a scan is being saved.
+  private static final long              RESIZE_TIMEOUT_MS = 1000;
+  private static final long              STATE_TIMEOUT_MS = 2000;
+  private static final long              BUSY_TIMEOUT_MS = 50;
+  private static final long              RETRY_DELAY_MS = 100;
+  private static final int               MAX_START_FAILURES = 50;
+
   private final GLESThreadManager       sGLThreadManager = new GLESThreadManager();
 
   // Once the thread is started, all accesses to the following member
@@ -29,6 +40,8 @@ class GLESThread extends Thread
   private boolean                        mRenderComplete;
   private ArrayList<Runnable> mEventQueue  = new ArrayList<>();
   private boolean                        mSizeChanged = true;
+  // The UI thread gave up waiting and the renderer did not finish its work since then.
+  private boolean                        mBusy;
 
   // End of member variables protected by the sGLThreadManager monitor.
   private EGLHelper                      mEglHelper;
@@ -69,6 +82,11 @@ class GLESThread extends Thread
     }
   }
 
+  private void waitForRetryLocked() throws InterruptedException
+  {
+    sGLThreadManager.wait(RETRY_DELAY_MS);
+  }
+
   private void stopEglContextLocked()
   {
     if (mHaveEglContext)
@@ -97,12 +115,14 @@ class GLESThread extends Thread
       boolean askedToReleaseEglContext = false;
       int w = 0;
       int h = 0;
+      int startFailures = 0;
       Runnable event = null;
 
       while (true)
       {
         synchronized (sGLThreadManager)
         {
+          mBusy = false;
           while (true)
           {
             if (mShouldExit)
@@ -127,8 +147,11 @@ class GLESThread extends Thread
             if (lostEglContext)
             {
               stopEglSurfaceLocked();
+              if (mHaveEglContext)
+                mEglHelper.invalidateContext();
               stopEglContextLocked();
               lostEglContext = false;
+              waitForRetryLocked();
             }
 
             // Have we lost the SurfaceView surface?
@@ -178,8 +201,13 @@ class GLESThread extends Thread
                   } catch (RuntimeException t)
                   {
                     sGLThreadManager.releaseEglContextLocked(this);
-                    throw t;
+                    if (++startFailures >= MAX_START_FAILURES)
+                      throw t;
+                    android.util.Log.w("GLESThread", "EGL is not ready", t);
+                    waitForRetryLocked();
+                    continue;
                   }
+                  startFailures = 0;
                   mHaveEglContext = true;
                   createEglContext = true;
 
@@ -212,7 +240,17 @@ class GLESThread extends Thread
                 break;
               }
             }
-            sGLThreadManager.wait();
+            if (mSurfaceIsBad && mHasSurface && !mPaused)
+            {
+              // The surface may be unusable just for a moment while it moves to another display.
+              waitForRetryLocked();
+              if (mSurfaceIsBad)
+              {
+                mSurfaceIsBad = false;
+                mSizeChanged = true;
+              }
+            } else
+              sGLThreadManager.wait();
           }
         } // end of synchronized(sGLThreadManager)
 
@@ -237,7 +275,10 @@ class GLESThread extends Thread
             synchronized (sGLThreadManager)
             {
               mFinishedCreatingEglSurface = true;
-              mSurfaceIsBad = true;
+              if (mEglHelper.isContextLost())
+                lostEglContext = true;
+              else
+                mSurfaceIsBad = true;
               sGLThreadManager.notifyAll();
             }
             continue;
@@ -285,6 +326,7 @@ class GLESThread extends Thread
         {
           case EGL10.EGL_SUCCESS:
             break;
+          case EGL10.EGL_BAD_CONTEXT:
           case EGL11.EGL_CONTEXT_LOST:
             lostEglContext = true;
             break;
@@ -326,8 +368,8 @@ class GLESThread extends Thread
     synchronized (sGLThreadManager) {
       mPaused = paused;
       sGLThreadManager.notifyAll();
-      while (paused && !mPauseAcknowledged && !mExited)
-        sleep();
+      long deadline = deadline(STATE_TIMEOUT_MS);
+      while (paused && !mPauseAcknowledged && !mExited && waitUntil(deadline));
     }
   }
 
@@ -338,10 +380,8 @@ class GLESThread extends Thread
       mHasSurface = true;
       mFinishedCreatingEglSurface = false;
       sGLThreadManager.notifyAll();
-      while (mWaitingForSurface && !mFinishedCreatingEglSurface && !mExited)
-      {
-        sleep();
-      }
+      long deadline = deadline(RESIZE_TIMEOUT_MS);
+      while (mWaitingForSurface && !mFinishedCreatingEglSurface && !mExited && waitUntil(deadline));
     }
   }
 
@@ -351,10 +391,8 @@ class GLESThread extends Thread
     {
       mHasSurface = false;
       sGLThreadManager.notifyAll();
-      while ((!mWaitingForSurface) && (!mExited))
-      {
-        sleep();
-      }
+      long deadline = deadline(STATE_TIMEOUT_MS);
+      while (!mWaitingForSurface && !mExited && waitUntil(deadline));
     }
   }
 
@@ -365,14 +403,13 @@ class GLESThread extends Thread
       mWidth = w;
       mHeight = h;
       mSizeChanged = true;
+      mSurfaceIsBad = false;
       mRenderComplete = false;
       sGLThreadManager.notifyAll();
 
       // Wait for thread to react to resize and render a frame
-      while (!mExited && !mRenderComplete && ableToDraw())
-      {
-        sleep();
-      }
+      long deadline = deadline(RESIZE_TIMEOUT_MS);
+      while (!mExited && !mRenderComplete && ableToDraw() && waitUntil(deadline));
     }
   }
 
@@ -384,10 +421,8 @@ class GLESThread extends Thread
     {
       mShouldExit = true;
       sGLThreadManager.notifyAll();
-      while (!mExited)
-      {
-        sleep();
-      }
+      long deadline = deadline(STATE_TIMEOUT_MS);
+      while (!mExited && waitUntil(deadline));
     }
   }
 
@@ -408,14 +443,36 @@ class GLESThread extends Thread
     }
   }
 
-  private void sleep()
+  // Only the UI thread gives up, 0 means that there is no limit.
+  private long deadline(long timeout)
   {
+    if (Looper.myLooper() != Looper.getMainLooper())
+      return 0;
+    return SystemClock.uptimeMillis() + (mBusy ? BUSY_TIMEOUT_MS : timeout);
+  }
+
+  // Returns false when the deadline passed.
+  private boolean waitUntil(long deadline)
+  {
+    long remaining = 0;
+    if (deadline > 0)
+    {
+      remaining = deadline - SystemClock.uptimeMillis();
+      if (remaining <= 0)
+      {
+        if (!mBusy)
+          android.util.Log.w("GLESThread", "The renderer is busy, not waiting for it");
+        mBusy = true;
+        return false;
+      }
+    }
     try
     {
-      sGLThreadManager.wait();
+      sGLThreadManager.wait(remaining);
     } catch (InterruptedException e)
     {
       e.printStackTrace();
     }
+    return true;
   }
 }

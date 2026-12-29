@@ -14,6 +14,7 @@ namespace oc {
         void BindDepthShader();
         void BindMixedShader();
         void CustomRender(glm::mat4 matrix);
+        void ReleaseGl();
         void Render(bool frustum);
         void RenderGrid(glm::vec3 p, int size, unsigned int color);
         void SetupViewPort(int w, int h);

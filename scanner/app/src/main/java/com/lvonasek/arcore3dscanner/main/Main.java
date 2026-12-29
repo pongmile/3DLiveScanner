@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.location.Location;
 import android.os.Bundle;
@@ -91,6 +92,8 @@ public class Main extends AbstractActivity implements View.OnClickListener,
   private volatile boolean failed;
   private int rotation = -1;
   private int surfaceWidth, surfaceHeight;
+  private boolean geometryChanged;
+  private static int glGeneration;
   private boolean fullHd;
   boolean mRestoreViewOnResume = false;
   long mLastClick = 0;
@@ -151,6 +154,7 @@ public class Main extends AbstractActivity implements View.OnClickListener,
     int noise     = Integer.parseInt(pref.getString(getString(R.string.pref_noise), "9"));
     boolean analy = pref.getBoolean(getString(R.string.pref_subset), false);
     boolean clear = pref.getBoolean(getString(R.string.pref_clear), true);
+    boolean floor = pref.getBoolean(getString(R.string.pref_floor), true) && !isFaceModeOn(this) && !texturize;
     boolean disto = false;
     boolean poses = pref.getBoolean(getString(R.string.pref_slow), false);
     boolean offst = pref.getBoolean(getString(R.string.pref_offset), true) && !poses;
@@ -197,7 +201,7 @@ public class Main extends AbstractActivity implements View.OnClickListener,
     JNI.motionTrackingMessages = !isFaceModeOn(this);
     JNI.setTextureParams(decimation, texture_res, texture_max);
     if (!JNI.onARServiceConnected(this, res, dmin, dmax, noise, holes, poses, disto, offst,
-                              flash, mode, clear, t.getBytes())) {
+                              flash, mode, clear, floor, t.getBytes())) {
       int status = JNI.getARStatus();
       Log.e(TAG, "Session setup failed: " + status);
       showFailure(status == 0 ? R.string.scan_failed : R.string.scan_unavailable);
@@ -346,6 +350,11 @@ public class Main extends AbstractActivity implements View.OnClickListener,
     mGLView = findViewById(R.id.gl_surface_view);
     mGLView.setRenderer(this);
     mGLView.setOnTouchListener(this);
+    mGLView.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+      if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
+        v.post(this::onViewResized);
+      }
+    });
 
     mDistance = findViewById(R.id.distance);
     mEditor = findViewById(R.id.editor);
@@ -509,7 +518,8 @@ public class Main extends AbstractActivity implements View.OnClickListener,
         mToLoad = null;
 
         new Thread(() -> {
-          if (!JNI.load(file.getBytes())) {
+          // The native reader cannot handle a missing file, such as a model folder without a model.
+          if (!new File(file).isFile() || !JNI.load(file.getBytes())) {
             showFailure(R.string.scan_failed);
             return;
           };
@@ -676,9 +686,7 @@ public class Main extends AbstractActivity implements View.OnClickListener,
     if (!face && !floorplan && !pointcloud)
       mEditorButton.setVisibility(View.VISIBLE);
     mEditorButton.setOnClickListener(view -> {
-      ViewGroup.LayoutParams lp = mLayoutView.getLayoutParams();
-      lp.width = Math.min(mGLView.getWidth(), mGLView.getHeight()) * 2 / 3;
-      mLayoutView.setLayoutParams(lp);
+      resizeEditorToolbar();
 
       mDistance.reset();
       mCameraControl.getVRButton().setVisibility(View.GONE);
@@ -760,6 +768,25 @@ public class Main extends AbstractActivity implements View.OnClickListener,
     mCameraControl.setViewerMode(face, floorplan);
   }
 
+  private void resizeEditorToolbar() {
+    ViewGroup.LayoutParams lp = mLayoutView.getLayoutParams();
+    lp.width = Math.min(mGLView.getWidth(), mGLView.getHeight()) * 2 / 3;
+    mLayoutView.setLayoutParams(lp);
+  }
+
+  // Rotation, folding, unfolding or a change of the split screen.
+  private void onViewResized() {
+    if (isDestroyed()) return;
+    mDistance.reset();
+    if (mLayoutEditor.getVisibility() == View.VISIBLE) resizeEditorToolbar();
+  }
+
+  @Override
+  public void onConfigurationChanged(Configuration config) {
+    super.onConfigurationChanged(config);
+    if (!mCameraControl.isViewMode()) CommonDialogs.setImmersive(getWindow());
+  }
+
   private void captureScreenshot() {
     mProgress.setVisibility(View.VISIBLE);
     mThumbnailButton.setVisibility(View.GONE);
@@ -776,7 +803,7 @@ public class Main extends AbstractActivity implements View.OnClickListener,
   public synchronized void onDrawFrame(GL10 gl) {
     boolean texturize = (mToPostprocess != null) || (Math.abs(Service.getRunning(this)) == Service.SERVICE_SAVE);
     if (texturize || failed || processing) return;
-    updateGeometry(false);
+    updateGeometry();
 
     boolean face = mCameraControl.getViewMode() == CameraControl.ViewMode.FACE;
     boolean grid = mShowGrid && !face && !mRecording;
@@ -829,6 +856,11 @@ public class Main extends AbstractActivity implements View.OnClickListener,
 
   @Override
   public void onSurfaceCreated(GL10 gl10, EGLConfig eglConfig) {
+    int generation = GLESSurfaceView.getContextGeneration();
+    if (glGeneration != generation) {
+      glGeneration = generation;
+      JNI.onGlContextCreated();
+    }
     if(!mCameraControl.isViewMode() && !mInitialised && !mARBinded) {
       bindAR();
       mARBinded = mInitialised;
@@ -844,14 +876,16 @@ public class Main extends AbstractActivity implements View.OnClickListener,
     surfaceWidth = width;
     surfaceHeight = height;
     fullHd = fullhd;
-    updateGeometry(true);
+    geometryChanged = true;
+    updateGeometry();
   }
 
-  private void updateGeometry(boolean resized) {
+  private void updateGeometry() {
     Display display = mGLView.getDisplay();
     if (display == null || surfaceWidth <= 0 || surfaceHeight <= 0 || failed) return;
     int current = display.getRotation();
-    if (resized || rotation != current) {
+    if (geometryChanged || rotation != current) {
+      geometryChanged = false;
       rotation = current;
       JNI.onGlSurfaceChanged(surfaceWidth, surfaceHeight, fullHd, current);
     }

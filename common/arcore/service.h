@@ -20,7 +20,8 @@ namespace oc {
             HUAWEI_FACE
         };
 
-        ARCoreService(void *env, void *context, Mode mode = GOOGLE_SFM, bool flashlight = false);
+        ARCoreService(void *env, void *context, Mode mode = GOOGLE_SFM, bool flashlight = false,
+                      bool floorAssist = false);
 
         ~ARCoreService();
 
@@ -38,7 +39,9 @@ namespace oc {
 
         void OnPause();
 
-        void OnResume();
+        bool OnResume();
+
+        void OnContextLost();
 
         void OnDisplayGeometryChanged(int display_rotation, int width, int height, bool fullhd = false);
 
@@ -57,6 +60,19 @@ namespace oc {
         Image* GetDepthmap();
 
         Image* GetImage(ARCoreCamera::Effect effect = ARCoreCamera::NONE);
+
+        // The camera frame for the dataset, see ARCore::LockCapture. Returns null on a failure.
+        Image* GetCaptureImage();
+
+        std::vector<glm::mat4> GetCapturePose();
+
+        glm::mat4 GetCaptureProjection();
+
+        glm::mat4 GetCaptureView();
+
+        void LockCapture(bool locked) { if (google) google->LockCapture(locked); }
+
+        bool IsDepthMissing() const { return google && google->IsDepthMissing(); }
 
         Mode GetMode();
 

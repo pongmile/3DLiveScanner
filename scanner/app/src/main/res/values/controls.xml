@@ -41,4 +41,25 @@
     <string name="memory_badge">%1$d MB</string>
     <string name="battery_badge">%1$d%%</string>
     <string name="navigate_back">Back</string>
+    <string name="floor">Glossy floor assist</string>
+    <string name="floor_summary">Completes shiny floors such as polished tiles, where the camera sees reflections instead of the surface. Turn it off for places with openings in the floor, for example a stairwell.</string>
+    <string name="event_depth">Nearly no depth is measured here.\nMove sideways slowly and keep tile joints, furniture or a wall in view.</string>
+    <string name="update_title">App update</string>
+    <string name="update_chip">Update %1$s</string>
+    <string name="update_installed">Version %1$s is installed. Tap to look for a new version.</string>
+    <string name="update_checking">Looking for a new version…</string>
+    <string name="update_current">You have the latest version (%1$s).</string>
+    <string name="update_available">Version %1$s is available (%3$s). You have %2$s.\nYour scans stay in the app.</string>
+    <string name="update_download">Download and install</string>
+    <string name="update_downloading">Downloading version %1$s… %2$d%%</string>
+    <string name="update_ready">Version %1$s is ready to install.\nThe first time, Android asks you to allow this app to install updates.</string>
+    <string name="update_install">Install</string>
+    <string name="update_later">Later</string>
+    <string name="update_retry">Try again</string>
+    <string name="update_page">Open the download page</string>
+    <string name="update_busy">A scan is still being processed. Install the update when it is finished.</string>
+    <string name="update_check_failed">Could not look for a new version. Check the internet connection and try again.</string>
+    <string name="update_download_failed">The download failed. Check the internet connection and the free storage, then try again.</string>
+    <string name="update_install_failed">Could not open the Android installer. Download the file from the download page instead.</string>
+    <string name="update_other_signature">This copy of the app was signed with a different key, so Android cannot update it. Share your scans to keep them, uninstall this copy, then install the version from the download page.</string>
 </resources>

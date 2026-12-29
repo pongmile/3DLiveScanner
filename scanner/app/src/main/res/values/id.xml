@@ -6,6 +6,7 @@
     <string name="pref_clear" translatable="false">pref_clear</string>
     <string name="pref_depth" translatable="false">pref_depth</string>
     <string name="pref_flash" translatable="false">pref_flash</string>
+    <string name="pref_floor" translatable="false">pref_floor</string>
     <string name="pref_fullhd" translatable="false">pref_fullhd</string>
     <string name="pref_gps" translatable="false">pref_gps</string>
     <string name="pref_grid" translatable="false">pref_grid</string>
@@ -20,4 +21,5 @@
     <string name="pref_slow" translatable="false">pref_slow</string>
     <string name="pref_subset" translatable="false">pref_subset</string>
     <string name="pref_textures" translatable="false">pref_textures</string>
+    <string name="pref_update" translatable="false">pref_update</string>
 </resources>

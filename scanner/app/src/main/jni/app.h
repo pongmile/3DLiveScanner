@@ -5,6 +5,7 @@
 #include <jni.h>
 #include <string>
 
+#include <arcore/session_recovery.h>
 #include <editor/effector.h>
 #include <editor/selector.h>
 #include <thread/reconstr.h>
@@ -21,10 +22,11 @@ namespace oc {
         bool OnARServiceConnected(JNIEnv *env, jobject context, double res, double dmin,
                                   double dmax, int noise, bool holesFilling, bool poseCorrection,
                                   bool distortion, bool offset, bool flashlight, int mode,
-                                  bool clearing, std::string dataset);
+                                  bool clearing, bool floorAssist, std::string dataset);
         int GetARStatus() const { return ar_status; }
         int GetDepthMode() const { return depth_mode; }
         int GetPointCount() const { return point_count; }
+        void OnGlContextCreated();
         void OnSurfaceChanged(int width, int height, bool fullhd, int rotation);
         bool OnDrawFrame(bool facemode, float compassYaw, int viewmode, bool anchors, bool grid, bool smooth);
         bool OnDrawScan(glm::vec3 pos, bool zoomable);
@@ -67,12 +69,16 @@ namespace oc {
         void RectSelection(float x1, float y1, float x2, float y2, bool invert);
 
     private:
+        void PauseSession();
 
         //objects
         ARCoreService* ar;
         std::atomic<int> ar_status{0};
         std::atomic<int> depth_mode{0};
         std::atomic<int> point_count{0};
+        std::atomic<bool> pause_requested{false};
+        SessionRecovery recovery;
+        double depth_seen = 0;
         Reconstruction reconstruction;
         Effector editor;
         Selector selector;

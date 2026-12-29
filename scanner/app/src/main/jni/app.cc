@@ -8,12 +8,17 @@
 #include <postproc/optimizer.h>
 #include <postproc/poisson.h>
 #include <postproc/texturize.h>
+#include <unistd.h>
 #include <zconf.h>
 #include "app.h"
 
 static oc::App app;
 
 namespace oc {
+
+    static double Now() {
+        return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
 
     void AnalyseCallback(int current, int count) {
         if (count <= 0) {
@@ -42,7 +47,7 @@ namespace oc {
     bool App::OnARServiceConnected(JNIEnv *env, jobject context, double res, double dmin,
                                    double dmax, int noise, bool holesFilling, bool poseCorrection,
                                    bool distortion, bool offset, bool flashlight, int mode,
-                                   bool clearing, std::string dataset_path) {
+                                   bool clearing, bool floorAssist, std::string dataset_path) {
 
         OnDestroy();
         if (reconstruction.dataset) {
@@ -67,7 +72,8 @@ namespace oc {
         }
         reconstruction.start = std::chrono::steady_clock::now();
         oriented = false;
-        ar = new ARCoreService(env, context, (ARCoreService::Mode)mode, flashlight);
+        recovery.Reset();
+        ar = new ARCoreService(env, context, (ARCoreService::Mode)mode, flashlight, floorAssist);
         ar_status = ar->Status();
         if (ar_status != AR_SUCCESS) {
             LOGE("AR session initialization failed: %d", ar_status.load());
@@ -98,6 +104,18 @@ namespace oc {
         }
     }
 
+    void App::OnGlContextCreated() {
+        // Every GL object of the previous context is gone, everything is created again when needed.
+        std::lock_guard<std::mutex> lock(reconstruction.render_mutex_);
+        reconstruction.scene.ReleaseGl();
+        reconstruction.request_newprojection = true;
+        if (reconstruction.renderer) reconstruction.renderer->Release();
+        if (ar) {
+            PauseSession();
+            ar->OnContextLost();
+        }
+    }
+
     void App::OnSurfaceChanged(int width, int height, bool fullhd, int rotation) {
         if (width <= 0 || height <= 0) return;
         reconstruction.render_mutex_.lock();
@@ -111,6 +129,16 @@ namespace oc {
 
     bool App::OnDrawFrame(bool facemode, float compassYaw, int viewmode, bool anchors, bool grid, bool smooth) {
         reconstruction.render_mutex_.lock();
+        if (pause_requested.exchange(false)) {
+            //the pause could not be done in time because of a long operation
+            PauseSession();
+            reconstruction.render_mutex_.unlock();
+            return false;
+        }
+        if (!reconstruction.scene.renderer) {
+            reconstruction.render_mutex_.unlock();
+            return false;
+        }
 
         //clear screen
         glClearColor(0, 0, 0, 0);
@@ -157,8 +185,8 @@ namespace oc {
         bool zoomable = (viewmode == 0) || (viewmode == 3);
         if (ar) {
             ar->SetNVScheme(ARCoreCamera::WHITE2BLUE);
-            if (reconstruction.paused) {
-                ar->OnResume();
+            const double now = Now();
+            if (reconstruction.paused && recovery.CanResume(now) && ar->OnResume()) {
                 reconstruction.paused = false;
             }
             if (!oriented && ar->HasCoordinateSystem()) {
@@ -166,7 +194,7 @@ namespace oc {
                 oriented = true;
             }
 
-            if (ar->Process()) {
+            if (!reconstruction.paused && ar->Process()) {
                 if (ar->GetPoseDiff() < 25) {
                     reconstruction.lost = false;
                     reconstruction.tracked = true;
@@ -181,20 +209,26 @@ namespace oc {
                 pos = reconstruction.scene.renderer->camera.position;
 
                 float maxDiff = 25;
+                Image* captured = nullptr;
                 if (reconstruction.binder_mutex_.try_lock()) {
+                    ar->LockCapture(reconstruction.texturize.HasFrames());
+                    captured = ar->GetCaptureImage();
+                    if (!captured) reconstruction.binder_mutex_.unlock();
+                }
+                if (captured) {
                     glm::mat4 lastMatrix = reconstruction.frame_calibration * reconstruction.frame_viewmat;
                     Image* lastFrame = 0;
                     if (reconstruction.frame_image) {
                         lastFrame = reconstruction.frame_image;
                     }
 
-                    reconstruction.frame_calibration = ar->GetProjection();
+                    reconstruction.frame_calibration = ar->GetCaptureProjection();
                     reconstruction.frame_distortion = ar->GetDistortion();
-                    reconstruction.frame_image = ar->GetImage();
-                    reconstruction.frame_pose = ar->GetPose();
+                    reconstruction.frame_image = captured;
+                    reconstruction.frame_pose = ar->GetCapturePose();
                     reconstruction.frame_timestamp = std::chrono::duration<double>(
                             std::chrono::steady_clock::now() - reconstruction.start).count();
-                    reconstruction.frame_viewmat = ar->GetView();
+                    reconstruction.frame_viewmat = ar->GetCaptureView();
 
                     if (!ar->IsFaceMode()) {
 
@@ -202,9 +236,15 @@ namespace oc {
                             reconstruction.start = std::chrono::steady_clock::now();
                             reconstruction.binder_mutex_.unlock();
                         } else if (ar->GetPoseDiff() < maxDiff) {
+                            if (!reconstruction.t3dr_is_running_ || !ar->IsDepthMissing()) {
+                                depth_seen = now;
+                            }
                             if (reconstruction.t3dr_is_running_) {
                                 reconstruction.event_mutex_.lock();
                                 reconstruction.pose_feedback[0] = '\0';
+                                if (now - depth_seen > 3) {
+                                    sprintf(reconstruction.pose_feedback, "MT_DEPTH");
+                                }
                                 reconstruction.event_mutex_.unlock();
                             }
 
@@ -218,20 +258,33 @@ namespace oc {
                                     reconstruction.request_image = 0;
                                 }
 
+                                bool correction = reconstruction.pose_correction && lastFrame &&
+                                                  !reconstruction.frame_points.empty();
+                                if (correction) {
+                                    reconstruction.request_image = reconstruction.frame_image->Downscale(scale);
+                                    if (!reconstruction.renderer) reconstruction.renderer = new GLRenderer();
+                                    correction = reconstruction.renderer->Init(
+                                            reconstruction.scene.renderer->width, reconstruction.scene.renderer->height,
+                                            reconstruction.request_image->GetWidth(), reconstruction.request_image->GetHeight());
+                                }
+
+                                //the frame is about to be saved, the next ones have to match it
+                                if (!reconstruction.frame_points.empty()) ar->LockCapture(true);
+
                                 if (reconstruction.frame_points.empty()) {
                                     reconstruction.binder_mutex_.unlock();
-                                } else if (reconstruction.pose_correction && lastFrame) {
+                                } else if (correction) {
 
                                     //create requested image for pose correction
-                                    reconstruction.request_image = reconstruction.frame_image->Downscale(scale);
                                     reconstruction.request_distance = 0.015f;
                                     reconstruction.AddPoses();
                                     int w = reconstruction.request_image->GetWidth();
                                     int h = reconstruction.request_image->GetHeight();
-                                    if (!reconstruction.renderer) {
-                                        reconstruction.renderer = new GLRenderer();
-                                        reconstruction.renderer->Init(reconstruction.scene.renderer->width, reconstruction.scene.renderer->height, w, h);
-                                    }
+
+                                    //render the scan as seen by the captured frame
+                                    const GLCamera display = reconstruction.scene.renderer->camera;
+                                    reconstruction.scene.renderer->camera.projection = reconstruction.frame_calibration;
+                                    reconstruction.scene.renderer->camera.SetTransformation(reconstruction.frame_pose[OPENGL_CAMERA]);
 
                                     //update projective texture
                                     if (reconstruction.request_newprojection) {
@@ -274,6 +327,7 @@ namespace oc {
                                         delete reconstruction.rendered_depth;
                                     }
                                     reconstruction.rendered_depth = reconstruction.renderer->ReadRtt(0, 0, w, h);
+                                    reconstruction.scene.renderer->camera = display;
                                     reconstruction.Start(Reconstruction::POSE_CORRECTION);
                                 } else {
                                     reconstruction.Start(Reconstruction::RECONSTRUCTION);
@@ -301,7 +355,18 @@ namespace oc {
             } else {
                 reconstruction.lost = true;
             }
-            ar_status = ar->Status();
+            const int status = ar->Status();
+            switch (recovery.OnStatus(status, now)) {
+                case SessionRecovery::RUNNING:
+                    ar_status = AR_SUCCESS;
+                    break;
+                case SessionRecovery::RETRY:
+                    PauseSession();
+                    break;
+                case SessionRecovery::FAILED:
+                    ar_status = status;
+                    break;
+            }
             depth_mode = ar->GetDepthModeCode();
             point_count = ar->GetLastPointCount();
             reconstruction.scene.renderer->camera.projection = ar->GetProjection();
@@ -452,7 +517,21 @@ namespace oc {
     }
 
     void App::OnPause() {
-        std::lock_guard<std::mutex> lock(reconstruction.render_mutex_);
+        // This runs on the UI thread. Saving or loading keeps the lock for long and the system
+        // closes applications which do not respond.
+        for (int i = 0; i < 200; i++) {
+            if (reconstruction.render_mutex_.try_lock()) {
+                PauseSession();
+                recovery.Reset();
+                reconstruction.render_mutex_.unlock();
+                return;
+            }
+            usleep(10000);
+        }
+        pause_requested = true;
+    }
+
+    void App::PauseSession() {
         if (ar && !reconstruction.paused) {
             ar->OnPause();
             reconstruction.paused = true;
@@ -944,9 +1023,10 @@ extern "C" {
 JNIEXPORT jboolean JNICALL
 Java_com_lvonasek_arcore3dscanner_main_JNI_onARServiceConnected(JNIEnv* env, jclass, jobject context,
         jdouble res, jdouble dmin, jdouble dmax, jint noise, jboolean holesFilling, jboolean poseCorr,
-        jboolean distortion, jboolean offset, jboolean flashlight, jint mode, jboolean clearing, jbyteArray dataset) {
+        jboolean distortion, jboolean offset, jboolean flashlight, jint mode, jboolean clearing,
+        jboolean floorAssist, jbyteArray dataset) {
     return app.OnARServiceConnected(env, context, res, dmin, dmax, noise, holesFilling, poseCorr,
-                                    distortion, offset, flashlight, mode, clearing, jbyteArray2string(env, dataset));
+                                    distortion, offset, flashlight, mode, clearing, floorAssist, jbyteArray2string(env, dataset));
 }
 
 JNIEXPORT jint JNICALL
@@ -962,6 +1042,11 @@ Java_com_lvonasek_arcore3dscanner_main_JNI_getDepthMode(JNIEnv*, jclass) {
 JNIEXPORT jint JNICALL
 Java_com_lvonasek_arcore3dscanner_main_JNI_getPointCount(JNIEnv*, jclass) {
     return app.GetPointCount();
+}
+
+JNIEXPORT void JNICALL
+Java_com_lvonasek_arcore3dscanner_main_JNI_onGlContextCreated(JNIEnv*, jclass) {
+    app.OnGlContextCreated();
 }
 
 JNIEXPORT void JNICALL

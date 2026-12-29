@@ -5,6 +5,7 @@
 #include <map>
 #include <jni.h>
 #include <arcore/camera.h>
+#include <arcore/depth_floor.h>
 #include <data/image.h>
 #include <data/mesh.h>
 #include <gl/renderer.h>
@@ -13,7 +14,8 @@ namespace oc {
 
     class ARCore {
     public:
-        ARCore(void *env, void *context, bool faceMode, bool depthCamera = false);
+        ARCore(void *env, void *context, bool faceMode, bool depthCamera = false,
+               bool floorAssist = false);
 
         ~ARCore();
 
@@ -29,7 +31,9 @@ namespace oc {
 
         void OnPause();
 
-        void OnResume();
+        bool OnResume();
+
+        void OnContextLost();
 
         void OnDisplayGeometryChanged(int display_rotation, int width, int height);
 
@@ -53,6 +57,22 @@ namespace oc {
 
         glm::mat4 GetView() { return view_mat; }
 
+        // Pose of the physical camera, it does not change when the display rotates or folds.
+        glm::mat4 GetSensorView() { return sensor_view_mat; }
+
+        // A dataset has a single camera calibration. While it holds any frame, the images have to
+        // be captured the same way no matter how the display is rotated or folded meanwhile.
+        void LockCapture(bool locked) { capture_locked_ = locked; }
+
+        glm::mat4 GetCaptureProjection() { return capture_projection_; }
+
+        glm::mat4 GetCaptureView() { return capture_view_; }
+
+        void RenderCapture(int w, int h);
+
+        // Nearly no depth was measured in the last frame.
+        bool IsDepthMissing() const { return depth_missing_; }
+
         bool HasCoordinateSystem() { return has_coordinate_system_; }
 
         void RemoveFaceDetails() { face_not_all = true; }
@@ -72,9 +92,13 @@ namespace oc {
 
         glm::mat4 GetZeroTransform();
 
+        std::vector<SupportPlane> GetSupportPlanes();
+
         void ReleaseSession();
 
         bool UpdateAnchor();
+
+        void UpdateCapture(const glm::mat4& displayView, const glm::mat4& sensorView);
 
         void UpdateFace(glm::mat4 matrix);
 
@@ -90,8 +114,18 @@ namespace oc {
 
         glm::mat4 view_mat{1.0f};
         glm::mat4 projection_mat{1.0f};
+        glm::mat4 sensor_view_mat{1.0f};
 
+        glm::ivec3 display_geometry_{0};
+        glm::ivec3 capture_geometry_{0};
+        glm::mat4 capture_projection_{1.0f};
+        glm::mat4 capture_view_{1.0f};
+        glm::mat4 sensor_to_capture_{1.0f};
+        bool capture_locked_ = false;
+
+        bool depth_missing_ = false;
         bool face_mode_;
+        bool floor_assist_;
         bool has_coordinate_system_ = false;
         bool has_depth_sensor = false;
         std::vector<glm::vec4> points;

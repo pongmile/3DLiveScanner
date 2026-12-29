@@ -18,6 +18,10 @@ import com.huawei.hiar.ARWorldTrackingConfig;
 
 public class Compatibility {
 
+    // Every probe opens an AR session, which takes long and blocks the camera.
+    private static volatile Boolean googleDepth;
+    private static volatile Boolean googleToF;
+
     public static boolean hasToFSensor(Activity activity) {
         try {
             CameraManager manager = (CameraManager) activity.getSystemService(Context.CAMERA_SERVICE);
@@ -108,10 +112,12 @@ public class Compatibility {
 
     public static boolean isGoogleDepthSupported(Activity activity) {
         if (!isPlayStoreSupported(activity)) return false;
+        if (googleDepth != null) return googleDepth;
         Session session = null;
         try {
             session = new Session(activity);
-            return session.isDepthModeSupported(Config.DepthMode.RAW_DEPTH_ONLY);
+            googleDepth = session.isDepthModeSupported(Config.DepthMode.RAW_DEPTH_ONLY);
+            return googleDepth;
         } catch (Exception e) {
             e.printStackTrace();
         } finally {
@@ -122,14 +128,16 @@ public class Compatibility {
 
     public static boolean isGoogleToFSupported(Activity activity) {
         if (!isPlayStoreSupported(activity)) return false;
+        if (googleToF != null) return googleToF;
         Session session = null;
         try {
             session = new Session(activity);
+            boolean supported = false;
             for (CameraConfig config : session.getSupportedCameraConfigs()) {
-                if (config.getDepthSensorUsage() == CameraConfig.DepthSensorUsage.REQUIRE_AND_USE) {
-                    return true;
-                }
+                supported |= config.getDepthSensorUsage() == CameraConfig.DepthSensorUsage.REQUIRE_AND_USE;
             }
+            googleToF = supported;
+            return supported;
         } catch (Exception e) {
             e.printStackTrace();
         } finally {

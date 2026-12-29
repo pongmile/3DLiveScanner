@@ -6,29 +6,11 @@
 #include <unordered_map>
 #include <vector>
 
+#include "depth_floor.h"
 #include "depth_plane.h"
+#include "depth_types.h"
 
 namespace oc {
-
-    struct Vec3 {
-        float x;
-        float y;
-        float z;
-    };
-
-    struct Vec4 {
-        float x;
-        float y;
-        float z;
-        float w;
-    };
-
-    struct DepthRayBasis {
-        Vec3 cam;
-        Vec3 origin;
-        Vec3 dx;
-        Vec3 dy;
-    };
 
     struct DepthFilterParams {
         float resolution;
@@ -70,14 +52,15 @@ namespace oc {
         }
     }
 
-    // O(W * H) depth extraction, flying-pixel rejection, 4-direction hole filling,
-    // noise filtering, and O(N) spatial-hash-grid wall validation.
+    // O(W * H) depth extraction, optional glossy floor repair, flying-pixel rejection,
+    // 4-direction hole filling, noise filtering, and O(N) spatial-hash-grid wall validation.
     inline void ExtractDepthPoints(const DepthPlane& raw,
                                    const DepthPlane& scores,
                                    const DepthPlane* smoothed,
                                    const DepthRayBasis& basis,
                                    const DepthFilterParams& params,
-                                   std::vector<Vec4>& outPoints) {
+                                   std::vector<Vec4>& outPoints,
+                                   const SupportPlane* floor = nullptr) {
         outPoints.clear();
         if (!raw.Valid(2) || !scores.Valid(1) || !scores.Matches(raw)) return;
 
@@ -101,8 +84,12 @@ namespace oc {
         std::vector<float> rawDepth(total);
         std::vector<uint8_t> valid(total, 0);
         std::vector<float> smoothDepth;
+        std::vector<uint8_t> confidence;
         if (hasSecondary) {
             smoothDepth.resize(total);
+        }
+        if (floor) {
+            confidence.resize(total);
         }
 
         for (int gy = 0; gy < gh; ++gy) {
@@ -113,13 +100,24 @@ namespace oc {
                 const size_t idx = rowBase + static_cast<size_t>(gx);
                 const float d = static_cast<float>(raw.Millimeters(x, y)) * 0.001f;
                 rawDepth[idx] = d;
-                if (static_cast<int>(scores.Confidence(x, y)) > params.minConfidence && d > 0.0f) {
+                const uint8_t score = scores.Confidence(x, y);
+                if (static_cast<int>(score) > params.minConfidence && d > 0.0f) {
                     valid[idx] = 1;
+                }
+                if (floor) {
+                    confidence[idx] = score;
                 }
                 if (hasSecondary) {
                     smoothDepth[idx] = static_cast<float>(smoothed->Millimeters(x, y)) * 0.001f;
                 }
             }
+        }
+
+        // Step A2: Replace unusable depth of a glossy floor before anything relies on it.
+        std::vector<uint8_t> floorState;
+        if (floor) {
+            RepairFloorDepth(*floor, basis, safeRes, gw, gh, step, confidence, smoothDepth,
+                             rawDepth, valid, floorState);
         }
 
         // Step B: Flying-pixel / silhouette edge discontinuity outlier rejection.
@@ -130,6 +128,10 @@ namespace oc {
             const size_t rowBase = static_cast<size_t>(gy) * static_cast<size_t>(gw);
             for (int gx = 0; gx < gw; ++gx) {
                 const size_t idx = rowBase + static_cast<size_t>(gx);
+                if (floor && floorState[idx] != FLOOR_UNTOUCHED) {
+                    rejected[idx] = floorState[idx] == FLOOR_REFLECTION;
+                    continue;
+                }
                 if (!valid[idx]) continue;
 
                 const float d = rawDepth[idx];
@@ -309,7 +311,8 @@ namespace oc {
                         if (!hasLeft && hasRight) markEdge(rx, gy);
                         continue;
                     }
-                } else if (hasSecondary && depth > 0.0f) {
+                } else if (hasSecondary && depth > 0.0f &&
+                           !(floor && floorState[idx] == FLOOR_REPAIRED)) {
                     const float filtered = smoothDepth[idx];
                     if (filtered > 0.0f && std::fabs(depth - filtered) < maxError) {
                         depth = filtered;

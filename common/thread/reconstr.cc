@@ -104,7 +104,7 @@ namespace oc {
         while (true) {
             for (const glm::mat4& matrix : g_reconstruction->request_matrix) {
                 //reproject CV descriptors
-                glm::mat4 m = g_reconstruction->scene.renderer->camera.projection * matrix;
+                glm::mat4 m = g_reconstruction->frame_calibration * matrix;
                 for (size_t i = 0; i < pointCount; i++) {
                     glm::vec4 v = m * glm::vec4(points3d[i], 1);
                     float absW = fabs(v.w);
@@ -434,10 +434,8 @@ namespace oc {
     void Reconstruction::RenderGL(glm::mat4 view) {
         int w = request_image->GetWidth();
         int h = request_image->GetHeight();
-        if (!renderer) {
-            renderer = new GLRenderer();
-            renderer->Init(scene.renderer->width, scene.renderer->height, w, h);
-        }
+        if (!renderer) renderer = new GLRenderer();
+        if (!renderer->Init(scene.renderer->width, scene.renderer->height, w, h)) return;
         glClearColor(1, 1, 1, 1);
         renderer->Rtt(true);
         glViewport(0, 0, w, h);

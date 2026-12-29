@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <arcore/camera.h>
 #include <data/image.h>
 #include "camera.h"
@@ -74,8 +75,15 @@ namespace oc {
     }  // namespace
 
     ARCoreCamera::~ARCoreCamera() {
+        ReleaseGlContent();
+    }
+
+    void ARCoreCamera::ReleaseGlContent() {
         if (texture_id_) glDeleteTextures(1, &texture_id_);
         delete shader_program_;
+        texture_id_ = 0;
+        shader_program_ = nullptr;
+        uvs_initialized_ = false;
     }
 
     void ARCoreCamera::InitializeGlContent() {
@@ -124,12 +132,21 @@ namespace oc {
 
     void ARCoreCamera::DrawARCore(const ArSession *session, const ArFrame *frame, Effect effect, int w, int h) {
         InitARCore(session, frame);
-        Draw(effect, w, h);
+        Draw(effect, w, h, transformed_uvs_);
     }
 
     void ARCoreCamera::DrawAREngine(const HwArSession *session, const HwArFrame *frame, Effect effect, int w, int h) {
         InitAREngine(session, frame);
-        Draw(effect, w, h);
+        Draw(effect, w, h, transformed_uvs_);
+    }
+
+    void ARCoreCamera::SaveCaptureGeometry(const ArSession *session, const ArFrame *frame) {
+        InitARCore(session, frame);
+        std::copy(transformed_uvs_, transformed_uvs_ + 8, capture_uvs_);
+    }
+
+    void ARCoreCamera::DrawCapture(int w, int h) {
+        Draw(NONE, w, h, capture_uvs_);
     }
 
     void ARCoreCamera::InitARCore(const ArSession *session, const ArFrame *frame) {
@@ -163,7 +180,7 @@ namespace oc {
         }
     }
 
-    void ARCoreCamera::Draw(Effect effect, int w, int h) {
+    void ARCoreCamera::Draw(Effect effect, int w, int h, const float* uvs) {
 
         float correction[4] = {1, 1, 1, 1};
 
@@ -183,7 +200,7 @@ namespace oc {
         glEnableVertexAttribArray(attribute_vertices_);
         glVertexAttribPointer(attribute_vertices_, 3, GL_FLOAT, GL_FALSE, 0, kVertices);
         glEnableVertexAttribArray(attribute_uvs_);
-        glVertexAttribPointer(attribute_uvs_, 2, GL_FLOAT, GL_FALSE, 0, transformed_uvs_);
+        glVertexAttribPointer(attribute_uvs_, 2, GL_FLOAT, GL_FALSE, 0, uvs);
 
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
         glDepthMask(GL_TRUE);

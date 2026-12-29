@@ -21,8 +21,10 @@ android {
         applicationId 'com.lvonasek.arcore3dscanner.modern'
         minSdk 24
         targetSdk 36
-        versionCode 301000
-        versionName '3.1.0'
+        versionCode 302000
+        versionName '3.2.0'
+        // The in-app update button looks here for the releases made by .github/workflows/android.yml.
+        buildConfigField 'String', 'RELEASES_URL', '"https://github.com/pongmile/3DLiveScanner/releases"'
         ndk { abiFilters 'arm64-v8a' }
         externalNativeBuild {
             ndkBuild {

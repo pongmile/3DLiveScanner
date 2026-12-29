@@ -22,6 +22,7 @@ namespace oc {
         std::string GetEvent() { return event; }
         int GetLatestIndex(Dataset* dataset);
         double GetTimestamp(Dataset* dataset, int index);
+        bool HasFrames() const { return poses > 0; }
         int GetWidth() { return width; }
         int GetHeight() { return height; }
         bool Init(std::string filename, bool verbose, bool ignoreConfig);

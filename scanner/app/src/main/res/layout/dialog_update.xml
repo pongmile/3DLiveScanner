@@ -1,0 +1,44 @@
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="20dp">
+
+        <TextView
+            style="@style/ScanHeading"
+            android:text="@string/update_title" />
+
+        <TextView
+            android:id="@+id/update_message"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:lineSpacingExtra="3dp"
+            android:textColor="@color/ink"
+            android:textSize="16sp" />
+
+        <ProgressBar
+            android:id="@+id/update_progress"
+            style="@android:style/Widget.Material.ProgressBar.Horizontal"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:max="100" />
+
+        <Button
+            android:id="@+id/update_primary"
+            style="@style/ScanAction"
+            android:layout_marginTop="16dp" />
+
+        <Button
+            android:id="@+id/update_secondary"
+            style="@style/ScanAction"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/scan_chip"
+            android:textColor="@color/ink" />
+    </LinearLayout>
+</ScrollView>

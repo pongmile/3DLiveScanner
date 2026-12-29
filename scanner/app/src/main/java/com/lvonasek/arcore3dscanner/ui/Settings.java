@@ -18,9 +18,12 @@ import android.widget.TextView;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 
+import com.lvonasek.arcore3dscanner.BuildConfig;
 import com.lvonasek.arcore3dscanner.R;
 
 public class Settings extends PreferenceActivity {
+  private UpdateDialog updateDialog;
+
   @Override
   public void onCreate(Bundle savedInstanceState) {
     super.onCreate(savedInstanceState);
@@ -33,6 +36,19 @@ public class Settings extends PreferenceActivity {
       back.setOnClickListener(v -> finish());
     }
     setStyle(getWindow());
+
+    Preference update = findPreference(getString(R.string.pref_update));
+    update.setSummary(getString(R.string.update_installed, BuildConfig.VERSION_NAME));
+    update.setOnPreferenceClickListener(preference -> {
+      if (updateDialog == null || !updateDialog.isShowing()) updateDialog = new UpdateDialog(this);
+      return true;
+    });
+  }
+
+  @Override
+  protected void onDestroy() {
+    if (updateDialog != null) updateDialog.dismiss();
+    super.onDestroy();
   }
 
   @Override

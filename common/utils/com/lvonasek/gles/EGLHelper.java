@@ -5,6 +5,7 @@ import android.util.Log;
 import java.lang.ref.WeakReference;
 
 import javax.microedition.khronos.egl.EGL10;
+import javax.microedition.khronos.egl.EGL11;
 import javax.microedition.khronos.egl.EGLConfig;
 import javax.microedition.khronos.egl.EGLContext;
 import javax.microedition.khronos.egl.EGLDisplay;
@@ -14,7 +15,9 @@ import javax.microedition.khronos.opengles.GL;
 class EGLHelper
 {
   private static final int EGL_CONTEXT_CLIENT_VERSION = 0x3098;
+  // The native code keeps its GL objects between the views, so does the context.
   private static EGLContext lastContext = null;
+  private static volatile int contextGeneration = 0;
 
   private WeakReference<GLESSurfaceView>         mGLESSurfaceViewWeakRef;
   private EGL10                                  mEgl;
@@ -22,14 +25,43 @@ class EGLHelper
   private EGLSurface                             mEglSurface;
   private EGLConfig                              mEglConfig;
   private EGLContext                             mEglContext;
+  private boolean                                mContextLost;
 
   EGLHelper(WeakReference<GLESSurfaceView> GLESSurfaceViewWeakRef)
   {
     mGLESSurfaceViewWeakRef = GLESSurfaceViewWeakRef;
   }
 
+  static int getContextGeneration()
+  {
+    return contextGeneration;
+  }
+
+  static boolean isContextError(int error)
+  {
+    return error == EGL10.EGL_BAD_CONTEXT || error == EGL11.EGL_CONTEXT_LOST;
+  }
+
+  boolean isContextLost()
+  {
+    return mContextLost;
+  }
+
+  // Called when the context cannot be used anymore, the next start creates a new one.
+  void invalidateContext()
+  {
+    if (mEglContext != null)
+    {
+      if (lastContext == mEglContext)
+        lastContext = null;
+      mEgl.eglDestroyContext(mEglDisplay, mEglContext);
+      mEglContext = null;
+    }
+  }
+
   public void start()
   {
+    mContextLost = false;
     mEgl = (EGL10) EGLContext.getEGL();
     mEglDisplay = mEgl.eglGetDisplay(EGL10.EGL_DEFAULT_DISPLAY);
     if (mEglDisplay == EGL10.EGL_NO_DISPLAY)
@@ -49,7 +81,12 @@ class EGLHelper
       if (lastContext == null)
       {
         int[] att = { EGL_CONTEXT_CLIENT_VERSION, 2, EGL10.EGL_NONE };
-        lastContext = mEgl.eglCreateContext(mEglDisplay, mEglConfig, EGL10.EGL_NO_CONTEXT, att);
+        EGLContext created = mEgl.eglCreateContext(mEglDisplay, mEglConfig, EGL10.EGL_NO_CONTEXT, att);
+        if (created != null && created != EGL10.EGL_NO_CONTEXT)
+        {
+          lastContext = created;
+          contextGeneration++;
+        }
       }
       mEglContext = lastContext;
     }
@@ -91,7 +128,12 @@ class EGLHelper
         Log.e("EglHelper", "createWindowSurface returned EGL_BAD_NATIVE_WINDOW.");
       return false;
     }
-    return mEgl.eglMakeCurrent(mEglDisplay, mEglSurface, mEglSurface, mEglContext);
+    if (mEgl.eglMakeCurrent(mEglDisplay, mEglSurface, mEglSurface, mEglContext))
+      return true;
+    int error = mEgl.eglGetError();
+    Log.e("EglHelper", "eglMakeCurrent failed: 0x" + Integer.toHexString(error));
+    mContextLost = isContextError(error);
+    return false;
   }
 
   GL createGL()
@@ -118,13 +160,9 @@ class EGLHelper
 
   public void finish()
   {
-    if (mEglContext != null)
-      mEglContext = null;
-    if (mEglDisplay != null)
-    {
-      mEgl.eglTerminate(mEglDisplay);
-      mEglDisplay = null;
-    }
+    // The display is not terminated, that would destroy the context used by the next view.
+    mEglContext = null;
+    mEglDisplay = null;
   }
 
   public EGLConfig getConfig()

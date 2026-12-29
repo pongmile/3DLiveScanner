@@ -79,6 +79,7 @@ jobs:
           grep -F "package: name='com.lvonasek.arcore3dscanner.modern'" "$RUNNER_TEMP/badging"
           grep -F "versionName='${TAG#v}'" "$RUNNER_TEMP/badging"
           echo "TOOLS=$tools" >> "$GITHUB_ENV"
+          # Installed apps look for this name when they update themselves (AppRelease.java).
           echo "APK=3DLiveScanner-$TAG-arm64.apk" >> "$GITHUB_ENV"
       - name: Sign and verify release certificate
         env:

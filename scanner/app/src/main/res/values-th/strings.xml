@@ -213,5 +213,26 @@
     <string name="fd_scan_type_transport">การขนส่ง</string>
     <string name="fd_scan_type_tree">ต้นไม้</string>
     <string name="fd_scan_type_other">อื่น ๆ</string>
+    <string name="floor">ช่วยสแกนพื้นเงา</string>
+    <string name="floor_summary">เติมพื้นมันเงา เช่น กระเบื้องขัดเงา ในจุดที่กล้องเห็นเงาสะท้อนแทนผิวพื้น ควรปิดเมื่อสแกนที่ที่พื้นมีช่องเปิด เช่น ช่องบันได</string>
+    <string name="event_depth">วัดระยะตรงนี้แทบไม่ได้\nค่อย ๆ เคลื่อนไปด้านข้าง และให้เห็นร่องกระเบื้อง เฟอร์นิเจอร์ หรือผนังในภาพ</string>
     <string name="fd_scan_limit">ถึงจำนวนการสแกนสูงสุดแล้ว ลบการสแกนบางส่วนออกเพื่อดำเนินการต่อ หรือติดต่อ office@forestdesign.ro เพื่อสอบถามเพิ่มเติม</string>
+    <string name="update_title">อัปเดตแอป</string>
+    <string name="update_chip">อัปเดต %1$s</string>
+    <string name="update_installed">ใช้เวอร์ชัน %1$s อยู่ แตะเพื่อดูว่ามีเวอร์ชันใหม่หรือไม่</string>
+    <string name="update_checking">กำลังดูว่ามีเวอร์ชันใหม่หรือไม่…</string>
+    <string name="update_current">คุณใช้เวอร์ชันล่าสุดอยู่แล้ว (%1$s)</string>
+    <string name="update_available">มีเวอร์ชัน %1$s ให้ดาวน์โหลด (%3$s) ตอนนี้คุณใช้ %2$s\nงานสแกนของคุณจะยังอยู่ครบ</string>
+    <string name="update_download">ดาวน์โหลดและติดตั้ง</string>
+    <string name="update_downloading">กำลังดาวน์โหลดเวอร์ชัน %1$s… %2$d%%</string>
+    <string name="update_ready">เวอร์ชัน %1$s พร้อมติดตั้งแล้ว\nครั้งแรก Android จะขอให้อนุญาตให้แอปนี้ติดตั้งอัปเดต</string>
+    <string name="update_install">ติดตั้ง</string>
+    <string name="update_later">ไว้ทีหลัง</string>
+    <string name="update_retry">ลองอีกครั้ง</string>
+    <string name="update_page">เปิดหน้าดาวน์โหลด</string>
+    <string name="update_busy">ยังประมวลผลงานสแกนอยู่ ติดตั้งอัปเดตได้เมื่อเสร็จแล้ว</string>
+    <string name="update_check_failed">ตรวจหาเวอร์ชันใหม่ไม่สำเร็จ ตรวจสอบอินเทอร์เน็ตแล้วลองอีกครั้ง</string>
+    <string name="update_download_failed">ดาวน์โหลดไม่สำเร็จ ตรวจสอบอินเทอร์เน็ตและพื้นที่ว่างในเครื่อง แล้วลองอีกครั้ง</string>
+    <string name="update_install_failed">เปิดตัวติดตั้งของ Android ไม่ได้ ให้ดาวน์โหลดไฟล์จากหน้าดาวน์โหลดแทน</string>
+    <string name="update_other_signature">แอปชุดนี้เซ็นด้วยกุญแจคนละชุดกับเวอร์ชันใหม่ Android จึงอัปเดตทับให้ไม่ได้ ให้แชร์งานสแกนออกไปเก็บไว้ก่อน ถอนการติดตั้งแอปนี้ แล้วติดตั้งเวอร์ชันจากหน้าดาวน์โหลด</string>
 </resources>

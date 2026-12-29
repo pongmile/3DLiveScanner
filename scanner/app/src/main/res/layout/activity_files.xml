@@ -22,10 +22,28 @@
                 android:src="@drawable/scan_settings"
                 android:contentDescription="@string/settings" />
 
+            <Button
+                android:id="@+id/update"
+                android:layout_width="wrap_content"
+                android:layout_height="48dp"
+                android:minWidth="48dp"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:layout_toStartOf="@id/settings"
+                android:layout_centerVertical="true"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:drawableStart="@drawable/scan_update"
+                android:drawablePadding="4dp"
+                android:contentDescription="@string/update_title"
+                android:maxLines="1"
+                android:textAllCaps="false"
+                android:textColor="@color/canvas"
+                android:textSize="15sp" />
+
             <TextView
                 android:id="@+id/title"
                 style="@style/ScanHeading"
-                android:layout_toStartOf="@id/settings"
+                android:layout_toStartOf="@id/update"
                 android:layout_centerVertical="true"
                 android:layout_marginStart="10dp"
                 android:text="@string/app_name"

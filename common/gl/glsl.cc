@@ -23,6 +23,8 @@ namespace oc {
     }
 
     GLSL::~GLSL() {
+        // The program is unbound below, so the next Bind has to set it again.
+        gl_last_shader = 0;
         glDetachShader(id, shader_vp);
         glDetachShader(id, shader_fp);
         glDeleteShader(shader_vp);

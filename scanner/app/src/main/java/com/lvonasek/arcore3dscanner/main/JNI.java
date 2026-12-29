@@ -20,7 +20,11 @@ public class JNI
   public static native boolean onARServiceConnected(Context context, double res, double dmin,
                                                     double dmax, int noise, boolean holes,
                                                     boolean poseCorr, boolean distortion, boolean offset,
-                                                    boolean flashlight, int mode, boolean clearing, byte[] temp);
+                                                    boolean flashlight, int mode, boolean clearing,
+                                                    boolean floorAssist, byte[] temp);
+
+  // Called when GL objects created before do not exist anymore.
+  public static native void onGlContextCreated();
 
   // Setup the view port width and height.
   public static native void onGlSurfaceChanged(int width, int height, boolean fullhd, int rotation);
@@ -142,6 +146,7 @@ public class JNI
 
     if (motionTrackingMessages) {
       event = event.replace("MT_INIT", "");
+      event = event.replace("MT_DEPTH", r.getString(R.string.event_depth));
       event = event.replace("MT_JUMP", r.getString(R.string.jump));
       event = event.replace("MT_LOST", r.getString(R.string.event_features) + "\n" + r.getString(R.string.move));
     } else {

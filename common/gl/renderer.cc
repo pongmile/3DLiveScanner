@@ -53,11 +53,14 @@ namespace oc {
         }
     }
 
-    void GLRenderer::Init(int w, int h, int rw, int rh) {
+    bool GLRenderer::Init(int w, int h, int rw, int rh) {
+        //the frame buffer does not depend on the screen size
+        if (fboID && rWidth == rw && rHeight == rh) {
+            Resize(w, h);
+            return true;
+        }
         rWidth = rw;
         rHeight = rh;
-        width = w;
-        height = h;
         Cleanup();
 
         //create frame buffer
@@ -86,18 +89,28 @@ namespace oc {
         glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, rboID[0]);
 
         /// check FBO status
-        if(glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
-            exit(EXIT_SUCCESS);
-
-        //set viewport
+        GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
-        glViewport (0, 0, (GLsizei) width, (GLsizei) height);
-        glClear(GL_COLOR_BUFFER_BIT);
-        glActiveTexture( GL_TEXTURE0 );
+        if (status != GL_FRAMEBUFFER_COMPLETE) {
+            LOGE("Frame buffer %dx%d is not available: 0x%x", rw, rh, status);
+            Cleanup();
+            Resize(w, h);
+            return false;
+        }
 
         //set objects
-        camera.projection = glm::perspective(glm::radians(45.0f), w / (float)h, 0.1f, 1000.0f);
+        Resize(w, h);
+        glClear(GL_COLOR_BUFFER_BIT);
         scene = new GLSL(RTTVertexShader(), RTTFragmentShader());
+        return true;
+    }
+
+    void GLRenderer::Resize(int w, int h) {
+        width = w;
+        height = h;
+        glViewport (0, 0, (GLsizei) width, (GLsizei) height);
+        glActiveTexture( GL_TEXTURE0 );
+        camera.projection = glm::perspective(glm::radians(45.0f), w / (float)h, 0.1f, 1000.0f);
     }
 
     Image* GLRenderer::ReadRtt() {

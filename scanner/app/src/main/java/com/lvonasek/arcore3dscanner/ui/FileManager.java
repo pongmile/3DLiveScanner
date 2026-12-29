@@ -7,9 +7,11 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.InsetDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.preference.PreferenceManager;
@@ -53,12 +55,15 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
   private View mPosition;
   private View mRename;
   private View mShare;
+  private Button mUpdate;
+  private UpdateDialog mUpdateDialog;
   private boolean installRequested;
   private boolean importing;
   private boolean exporting;
   private boolean resumed;
   private static boolean first = true;
   private final Runnable pollService = this::refreshState;
+  private final Runnable updateListener = this::refreshUpdateButton;
 
   @Override
   protected void onCreate(Bundle savedInstanceState)
@@ -69,6 +74,8 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
 
     boolean showPro = Compatibility.isPlayStoreSupported(this) && !isProVersion(this);
     findViewById(R.id.settings).setOnClickListener(this);
+    mUpdate = findViewById(R.id.update);
+    mUpdate.setOnClickListener(this);
 
     mName = findViewById(R.id.name);
     mRename = findViewById(R.id.rename);
@@ -130,6 +137,8 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
   {
     super.onResume();
     resumed = true;
+    Updater.get().addListener(updateListener);
+    refreshUpdateButton();
     if (installRequested) {
       prepareScan();
       return;
@@ -141,7 +150,28 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
   protected void onPause() {
     resumed = false;
     mText.removeCallbacks(pollService);
+    Updater.get().removeListener(updateListener);
     super.onPause();
+  }
+
+  @Override
+  protected void onDestroy() {
+    if (mUpdateDialog != null) mUpdateDialog.dismiss();
+    super.onDestroy();
+  }
+
+  /** The icon is always there. It turns into a labelled button once a newer version is known. */
+  private void refreshUpdateButton() {
+    AppRelease update = Updater.getKnownUpdate(this);
+    if (update == null) return;
+    int inset = Math.round(convertDpToPx(4));
+    int padding = Math.round(convertDpToPx(12));
+    String label = getString(R.string.update_chip, update.version);
+    mUpdate.setText(label);
+    mUpdate.setContentDescription(label);
+    mUpdate.setCompoundDrawableTintList(ColorStateList.valueOf(getColor(R.color.canvas)));
+    mUpdate.setBackground(new InsetDrawable(getDrawable(R.drawable.scan_chip_selected), 0, inset, 0, inset));
+    mUpdate.setPaddingRelative(padding, 0, padding, 0);
   }
 
   @Override
@@ -242,6 +272,7 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
       }
     }
 
+    Updater.get().checkDaily(this);
     long time = System.currentTimeMillis();
     mCancel.setVisibility(View.GONE);
     mCheckbox.setVisibility(View.GONE);
@@ -377,6 +408,8 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
       prepareScan();
     } else if (id == R.id.settings) {
       startActivity(new Intent(this, Settings.class));
+    } else if (id == R.id.update) {
+      if (mUpdateDialog == null || !mUpdateDialog.isShowing()) mUpdateDialog = new UpdateDialog(this);
     }
   }
 
