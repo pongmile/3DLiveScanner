@@ -102,6 +102,7 @@ namespace oc {
                     textured_shader->Bind();
                     textured_shader->UniformInt("u_texture", 2);
                     textured_shader->UniformFloat("u_uniformNormals", 0);
+                    textured_shader->UniformFloat("u_renderMode", 0.0f);
 
                     int size = mesh.vertices.size();
                     GLSL::CurrentShader()->UniformMatrix("MVP", glm::value_ptr(matrix));

@@ -17,8 +17,8 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
-import android.widget.GridView;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -298,7 +298,12 @@ class FileAdapter extends BaseAdapter
     dialog.getWindow().setBackgroundDrawable(mContext.getDrawable(R.drawable.background_dialog));
     dialog.show();
     ((TextView)dialog.findViewById(R.id.name)).setText(R.string.export);
-
+    View presetLabel = dialog.findViewById(R.id.preset_label);
+    View presetRow = dialog.findViewById(R.id.preset_row);
+    View presetSummary = dialog.findViewById(R.id.preset_summary);
+    if (presetLabel != null) presetLabel.setVisibility(View.GONE);
+    if (presetRow != null) presetRow.setVisibility(View.GONE);
+    if (presetSummary != null) presetSummary.setVisibility(View.GONE);
 
     ArrayList<Drawable> icons = new ArrayList<>();
     ArrayList<String> values = new ArrayList<>();
@@ -310,10 +315,8 @@ class FileAdapter extends BaseAdapter
     icons.add(mContext.getDrawable(R.drawable.ic_type_pointcloud));
 
     SharedPreferences pref = PreferenceManager.getDefaultSharedPreferences(mContext);
-    ArrayAdapterWithIcons adapter = new ArrayAdapterWithIcons(mContext, values, icons);
-    GridView list = dialog.findViewById(R.id.list);
-    list.setAdapter(adapter);
-    list.setOnItemClickListener((adapterView, view, index, l) -> {
+    LinearLayout list = dialog.findViewById(R.id.list);
+    ArrayAdapterWithIcons.populate(list, values, icons, index -> {
       String mode = values.get(index);
       SharedPreferences.Editor e = pref.edit();
       e.putBoolean(mContext.getString(R.string.pref_later), true);
@@ -455,31 +458,12 @@ class FileAdapter extends BaseAdapter
           new ScanCompleteDialog.ExportActionListener() {
             @Override
             public void onExportSave(ExportFormat format) {
-              Intent open = new Intent(mContext, Main.class)
-                  .putExtra(AbstractActivity.FILE_KEY, folder.getAbsolutePath())
-                  .putExtra(Main.EXTRA_JUST_FINISHED, true);
-              mContext.startActivity(open);
+              mContext.startExportSave(folder, format);
             }
 
             @Override
             public void onExportShare(ExportFormat format) {
-              mContext.showProgress();
-              new Thread(() -> {
-                File out = ScanCompleteDialog.runExportToTemp(folder, format);
-                mContext.runOnUiThread(() -> {
-                  mContext.refreshUI();
-                  if (out == null) {
-                    Toast.makeText(mContext, R.string.export_failed, Toast.LENGTH_LONG).show();
-                    return;
-                  }
-                  Intent intent = new Intent(Intent.ACTION_SEND);
-                  intent.setType(format.mimeType);
-                  intent.putExtra(Intent.EXTRA_STREAM,
-                      FileProvider.getUriForFile(mContext, BuildConfig.APPLICATION_ID + ".provider", out));
-                  intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                  mContext.startActivity(Intent.createChooser(intent, mContext.getString(R.string.share_via)));
-                });
-              }, "library-export").start();
+              shareExportedFile(folder, format);
             }
 
             @Override
@@ -503,6 +487,26 @@ class FileAdapter extends BaseAdapter
             }
           });
     }
+  }
+
+  void shareExportedFile(File folder, ExportFormat format) {
+    mContext.showProgress();
+    new Thread(() -> {
+      File out = ScanCompleteDialog.runExportToTemp(folder, format);
+      mContext.runOnUiThread(() -> {
+        mContext.refreshUI();
+        if (out == null) {
+          Toast.makeText(mContext, R.string.export_failed, Toast.LENGTH_LONG).show();
+          return;
+        }
+        Intent intent = new Intent(Intent.ACTION_SEND);
+        intent.setType(format.mimeType);
+        intent.putExtra(Intent.EXTRA_STREAM,
+            FileProvider.getUriForFile(mContext, BuildConfig.APPLICATION_ID + ".provider", out));
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        mContext.startActivity(Intent.createChooser(intent, mContext.getString(R.string.share_via)));
+      });
+    }, "library-export").start();
   }
 
   public void rename() {

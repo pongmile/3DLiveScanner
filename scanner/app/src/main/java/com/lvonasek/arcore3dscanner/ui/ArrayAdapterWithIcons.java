@@ -7,6 +7,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.lvonasek.arcore3dscanner.R;
@@ -14,6 +15,38 @@ import com.lvonasek.arcore3dscanner.R;
 import java.util.List;
 
 public class ArrayAdapterWithIcons extends BaseAdapter {
+
+    public interface OnItemSelectedListener {
+        void onItemSelected(int index);
+    }
+
+    public static void populate(LinearLayout container, List<String> strings,
+                                List<Drawable> icons, OnItemSelectedListener listener) {
+        container.removeAllViews();
+        LayoutInflater inflater = LayoutInflater.from(container.getContext());
+        int gap = Math.round(8f * container.getResources().getDisplayMetrics().density);
+        for (int i = 0; i < strings.size(); i++) {
+            final int idx = i;
+            View item = inflater.inflate(R.layout.view_texticon, container, false);
+            TextView text = item.findViewById(R.id.name);
+            text.setText(strings.get(i));
+            ImageView icon = item.findViewById(R.id.icon);
+            icon.setImageDrawable(icons.get(i));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i < strings.size() - 1) {
+                lp.bottomMargin = gap;
+            }
+            item.setClickable(true);
+            item.setFocusable(true);
+            item.setOnClickListener(v -> {
+                if (listener != null) {
+                    listener.onItemSelected(idx);
+                }
+            });
+            container.addView(item, lp);
+        }
+    }
 
     private Context context;
     private List<Drawable> icons;

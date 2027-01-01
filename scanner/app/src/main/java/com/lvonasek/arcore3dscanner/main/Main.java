@@ -206,6 +206,7 @@ public class Main extends AbstractActivity implements View.OnClickListener,
     boolean aiActive = activeAiModel != null;
     mUserEnhance = enhance;
     mUserAiReady = aiActive;
+    dmax = Integer.parseInt(pref.getString(getString(R.string.pref_limit), "4"));
     mMaxDepthMeters = (float) Math.max(1.0, Math.min(8.0, dmax));
     PowerGovernor.Decision powerDecision = PowerGovernor.evaluate(
         profile, PowerGovernor.sample(this), mPowerPref, mUserEnhance, mUserAiReady);
@@ -215,7 +216,6 @@ public class Main extends AbstractActivity implements View.OnClickListener,
     boolean holes = mode == 3; // HUAWEI_SFM
     boolean flash = pref.getBoolean(getString(R.string.pref_flash), false) && !isFaceModeOn(this) && !texturize;
     boolean poiss = pref.getBoolean(getString(R.string.pref_poisson), false);
-    dmax = Integer.parseInt(pref.getString(getString(R.string.pref_limit), "4"));
 
     if (!texturize && pref.getBoolean(getString(R.string.pref_gps), false)) {
       mGPS = new GPS();

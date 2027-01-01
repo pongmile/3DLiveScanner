@@ -123,11 +123,14 @@ public final class ScanCompleteDialog {
         cardLp.bottomMargin = dp(density, 12);
         root.addView(card, cardLp);
 
+        final AlertDialog[] dialogRef = new AlertDialog[1];
+
         // Quick Rename (when opened from Library)
         if (activity instanceof FileManager && modelFolder != null && modelFolder.isDirectory()) {
             Button renameBtn = makeSecondaryButton(activity, density, activity.getString(R.string.rename_model));
             renameBtn.setOnClickListener(v -> {
                 if (modelFolder.getParentFile() != null) {
+                    if (dialogRef[0] != null) dialogRef[0].dismiss();
                     new RenameDialog((FileManager) activity, modelFolder.getParentFile().getAbsolutePath(),
                             modelFolder.getName());
                 }
@@ -151,6 +154,7 @@ public final class ScanCompleteDialog {
                 .setView(scroll)
                 .setNegativeButton(R.string.export_done, null)
                 .create();
+        dialogRef[0] = dialog;
         if (dialog.getWindow() != null) {
             dialog.getWindow().setBackgroundDrawable(activity.getDrawable(R.drawable.background_dialog));
         }

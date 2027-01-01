@@ -30,12 +30,16 @@ import android.widget.Toast;
 
 import com.google.ar.core.ArCoreApk;
 import com.lvonasek.arcore3dscanner.R;
+import com.lvonasek.arcore3dscanner.main.ExportFormat;
 import com.lvonasek.arcore3dscanner.main.Exporter;
 import com.lvonasek.arcore3dscanner.main.Main;
 import com.lvonasek.utils.Compatibility;
 import com.lvonasek.utils.IO;
 
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -57,6 +61,9 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
   private View mShare;
   private Button mUpdate;
   private UpdateDialog mUpdateDialog;
+  private static final int REQ_EXPORT_SAF = 4103;
+  private File mPendingExportFolder;
+  private ExportFormat mPendingExportFormat;
   private boolean installRequested;
   private boolean importing;
   private boolean exporting;
@@ -478,20 +485,18 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
     ArrayList<Drawable> icons = new ArrayList<>();
     ArrayList<String> values = new ArrayList<>();
     {
-      icons.add(getDrawable(R.drawable.ic_type_face));
-      values.add(getString(R.string.mode_face));
       icons.add(getDrawable(R.drawable.ic_type_scan));
       values.add(getString(R.string.mode_realtime));
+      icons.add(getDrawable(R.drawable.ic_type_face));
+      values.add(getString(R.string.mode_face));
       if (isProVersion(this)) {
         icons.add(getDrawable(R.drawable.ic_type_dataset));
         values.add(getString(R.string.mode_dataset));
       }
     }
 
-    ArrayAdapterWithIcons adapter = new ArrayAdapterWithIcons(this, values, icons);
-    GridView list = dialog.findViewById(R.id.list);
-    list.setAdapter(adapter);
-    list.setOnItemClickListener((adapterView, view, index, l) -> {
+    LinearLayout list = dialog.findViewById(R.id.list);
+    ArrayAdapterWithIcons.populate(list, values, icons, index -> {
       dialog.dismiss();
       showProgress();
 
@@ -521,6 +526,73 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
 
       startActivity(new Intent(FileManager.this, Main.class));
     });
+  }
+
+  void startExportSave(File folder, ExportFormat format) {
+    if (folder == null || format == null) return;
+    mPendingExportFolder = folder;
+    mPendingExportFormat = format;
+    String suggested = ExportFormat.sanitizeFilename(folder.getName(), format.extension);
+    Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+    intent.addCategory(Intent.CATEGORY_OPENABLE);
+    intent.setType(format.mimeType);
+    intent.putExtra(Intent.EXTRA_TITLE, suggested);
+    try {
+      startActivityForResult(intent, REQ_EXPORT_SAF);
+    } catch (RuntimeException e) {
+      Log.w(TAG, "Document picker unavailable, falling back to share", e);
+      mPendingExportFolder = null;
+      mPendingExportFormat = null;
+      mAdapter.shareExportedFile(folder, format);
+    }
+  }
+
+  @Override
+  protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+    super.onActivityResult(requestCode, resultCode, data);
+    if (requestCode == REQ_EXPORT_SAF) {
+      final File folder = mPendingExportFolder;
+      final ExportFormat format = mPendingExportFormat;
+      mPendingExportFolder = null;
+      mPendingExportFormat = null;
+      if (resultCode == RESULT_OK && data != null && data.getData() != null
+          && folder != null && format != null) {
+        final Uri uri = data.getData();
+        exporting = true;
+        showProgress();
+        new Thread(() -> {
+          File out = ScanCompleteDialog.runExportToTemp(folder, format);
+          boolean ok = false;
+          if (out != null && out.isFile()) {
+            try (InputStream in = new FileInputStream(out);
+                 OutputStream os = getContentResolver().openOutputStream(uri)) {
+              if (os != null) {
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = in.read(buf)) >= 0) {
+                  os.write(buf, 0, n);
+                }
+                os.flush();
+                ok = true;
+              }
+            } catch (Exception e) {
+              Log.e(TAG, "SAF export failed", e);
+            } finally {
+              out.delete();
+            }
+          }
+          final boolean saved = ok;
+          final String name = ExportFormat.sanitizeFilename(folder.getName(), format.extension);
+          runOnUiThread(() -> {
+            exporting = false;
+            Toast.makeText(this,
+                saved ? getString(R.string.export_saved_ok, name) : getString(R.string.export_failed),
+                Toast.LENGTH_LONG).show();
+            refreshUI();
+          });
+        }, "library-export-saf").start();
+      }
+    }
   }
 
   private void finishScanning()
