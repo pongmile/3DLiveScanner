@@ -21,7 +21,8 @@ namespace oc {
                                           int gh,
                                           int radius,
                                           float resolution,
-                                          std::vector<float>& outDepth) {
+                                          std::vector<float>& outDepth,
+                                          float sigmaR = 18.0f) {
         const size_t total = static_cast<size_t>(gw) * static_cast<size_t>(gh);
         outDepth = inDepth;
         if (gw <= 0 || gh <= 0 || inDepth.size() != total || valid.size() != total) return;
@@ -49,8 +50,8 @@ namespace oc {
 
         const float sigmaS = (r <= 1) ? 1.0f : 1.5f;
         const float invTwoSigmaS2 = 1.0f / (2.0f * sigmaS * sigmaS);
-        const float sigmaR = 18.0f;
-        const float invTwoSigmaR2 = 1.0f / (2.0f * sigmaR * sigmaR);
+        const float safeSigmaR = std::max(8.0f, std::min(50.0f, sigmaR));
+        const float invTwoSigmaR2 = 1.0f / (2.0f * safeSigmaR * safeSigmaR);
 
         // Precompute spatial Gaussian kernel weights for the (2r+1)x(2r+1) window.
         float spatialKernel[25];
@@ -98,8 +99,13 @@ namespace oc {
                         float w = spatialKernel[kRow + (nx - gx + r)] *
                                   std::exp(-(dd * dd) * invTwoSigmaD2);
                         if (hasRgb) {
-                            const float dl = luma[nIdx] - lCenter;
+                            const float ln = luma[nIdx];
+                            const float dl = ln - lCenter;
                             w *= std::exp(-(dl * dl) * invTwoSigmaR2);
+                            // Glare protection: avoid bleeding blown-out specular highlights or windows.
+                            if (ln >= 248.0f && lCenter < 240.0f) {
+                                w *= 0.2f;
+                            }
                         }
                         if (hasConf) {
                             w *= 0.25f + 0.75f * (static_cast<float>(confidence[nIdx]) * (1.0f / 255.0f));

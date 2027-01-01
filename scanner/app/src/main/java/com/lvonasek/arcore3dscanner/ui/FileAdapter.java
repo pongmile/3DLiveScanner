@@ -26,6 +26,7 @@ import androidx.core.content.FileProvider;
 
 import com.lvonasek.arcore3dscanner.BuildConfig;
 import com.lvonasek.arcore3dscanner.R;
+import com.lvonasek.arcore3dscanner.main.ExportFormat;
 import com.lvonasek.arcore3dscanner.main.Exporter;
 import com.lvonasek.arcore3dscanner.main.Main;
 import com.lvonasek.arcore3dscanner.sketchfab.OAuth;
@@ -449,41 +450,58 @@ class FileAdapter extends BaseAdapter
         });
       }).start();
     } else {
-      AlertDialog.Builder dialog = new AlertDialog.Builder(mContext);
-      dialog.setTitle(R.string.share_via);
-      dialog.setItems(R.array.shares, (dialog1, which) -> {
-        mContext.showProgress();
-        new Thread(() -> {
-          File file = new File(getPath(), key);
-          final String zip = which == 1 ? AbstractActivity.getModel(file).getAbsolutePath() : Exporter.compressModel(file);
-          mContext.runOnUiThread(() -> {
-            Intent intent;
-            switch (which) {
-              case 0: //intent
-                intent = new Intent(Intent.ACTION_SEND);
-                intent.setType("application/zip");
-                intent.putExtra(Intent.EXTRA_STREAM, FileProvider.getUriForFile(mContext, BuildConfig.APPLICATION_ID + ".provider", new File(zip)));
-                mContext.startActivity(Intent.createChooser(intent, mContext.getString(R.string.share_via)));
-                break;
-              case 1: //online
-                intent = new Intent(mContext, Uploader.class);
-                intent.putExtra(AbstractActivity.FILE_KEY, zip);
-                intent.putExtra(AbstractActivity.URL_KEY, "https://anyconv.com/mesh-converter/");
-                mContext.startActivity(intent);
-                break;
-              case 2: //sketchfab
-                intent = new Intent(mContext, OAuth.class);
-                intent.putExtra(AbstractActivity.FILE_KEY, zip);
-                mContext.startActivity(intent);
-                break;
+      File folder = new File(getPath(), key);
+      ScanCompleteDialog.show(mContext, folder.getAbsolutePath(), false,
+          new ScanCompleteDialog.ExportActionListener() {
+            @Override
+            public void onExportSave(ExportFormat format) {
+              Intent open = new Intent(mContext, Main.class)
+                  .putExtra(AbstractActivity.FILE_KEY, folder.getAbsolutePath())
+                  .putExtra(Main.EXTRA_JUST_FINISHED, true);
+              mContext.startActivity(open);
             }
-            mContext.refreshUI();
+
+            @Override
+            public void onExportShare(ExportFormat format) {
+              mContext.showProgress();
+              new Thread(() -> {
+                File out = ScanCompleteDialog.runExportToTemp(folder, format);
+                mContext.runOnUiThread(() -> {
+                  mContext.refreshUI();
+                  if (out == null) {
+                    Toast.makeText(mContext, R.string.export_failed, Toast.LENGTH_LONG).show();
+                    return;
+                  }
+                  Intent intent = new Intent(Intent.ACTION_SEND);
+                  intent.setType(format.mimeType);
+                  intent.putExtra(Intent.EXTRA_STREAM,
+                      FileProvider.getUriForFile(mContext, BuildConfig.APPLICATION_ID + ".provider", out));
+                  intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                  mContext.startActivity(Intent.createChooser(intent, mContext.getString(R.string.share_via)));
+                });
+              }, "library-export").start();
+            }
+
+            @Override
+            public void onScreenshot() {}
+
+            @Override
+            public void onVideo() {}
+
+            @Override
+            public void onSketchfab() {
+              mContext.showProgress();
+              new Thread(() -> {
+                final String zip = Exporter.compressModel(folder);
+                mContext.runOnUiThread(() -> {
+                  Intent intent = new Intent(mContext, OAuth.class);
+                  intent.putExtra(AbstractActivity.FILE_KEY, zip);
+                  mContext.startActivity(intent);
+                  mContext.refreshUI();
+                });
+              }).start();
+            }
           });
-        }).start();
-      });
-      AlertDialog d = dialog.create();
-      d.getWindow().setBackgroundDrawable(mContext.getDrawable(R.drawable.background_dialog));
-      d.show();
     }
   }
 

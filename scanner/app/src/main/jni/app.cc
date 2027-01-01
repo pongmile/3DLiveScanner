@@ -5,6 +5,7 @@
 #include <arcore/service.h>
 #include <exporter/csvposes.h>
 #include <exporter/floorpln.h>
+#include <exporter/mesh_export_io.h>
 #include <postproc/optimizer.h>
 #include <postproc/poisson.h>
 #include <postproc/texturize.h>
@@ -73,7 +74,8 @@ namespace oc {
         reconstruction.start = std::chrono::steady_clock::now();
         oriented = false;
         recovery.Reset();
-        ar = new ARCoreService(env, context, (ARCoreService::Mode)mode, flashlight, floorAssist);
+        ar = new ARCoreService(env, context, (ARCoreService::Mode)mode, flashlight, floorAssist,
+                               cfg_low_light_.load(std::memory_order_relaxed));
         ar_status = ar->Status();
         if (ar_status != AR_SUCCESS) {
             LOGE("AR session initialization failed: %d", ar_status.load());
@@ -146,8 +148,12 @@ namespace oc {
             return false;
         }
 
-        //clear screen
-        glClearColor(0, 0, 0, 0);
+        //clear screen (studio slate backdrop in Viewer mode, transparent during live AR)
+        if (!ar) {
+            glClearColor(0.051f, 0.078f, 0.110f, 1.0f);
+        } else {
+            glClearColor(0, 0, 0, 0);
+        }
         glClearStencil(0);
         glDisable(GL_BLEND);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
@@ -246,10 +252,19 @@ namespace oc {
                                 depth_seen = now;
                             }
                             if (reconstruction.t3dr_is_running_) {
+                                const int lc = ar->GetLightCondition();
+                                if (lc == 2 || lc == 3) {
+                                    if (light_hint_since_ <= 0.0) light_hint_since_ = now;
+                                } else {
+                                    light_hint_since_ = 0.0;
+                                }
                                 reconstruction.event_mutex_.lock();
                                 reconstruction.pose_feedback[0] = '\0';
                                 if (now - depth_seen > 3) {
                                     sprintf(reconstruction.pose_feedback, "MT_DEPTH");
+                                } else if (light_hint_since_ > 0.0 && (now - light_hint_since_) > 2.0) {
+                                    sprintf(reconstruction.pose_feedback,
+                                            lc == 2 ? "MT_LOW_LIGHT" : "MT_BRIGHT_GLARE");
                                 }
                                 reconstruction.event_mutex_.unlock();
                             }
@@ -404,6 +419,8 @@ namespace oc {
             depth_mode = ar->GetDepthModeCode();
             point_count = ar->GetLastPointCount();
             depth_accuracy_mm = ar->GetLastAccuracyMm();
+            light_condition = ar->GetLightCondition();
+            ai_gamma = ar->GetAiGamma();
             reconstruction.scene.renderer->camera.projection = ar->GetProjection();
         }
         if (facemode) {
@@ -718,7 +735,8 @@ namespace oc {
         lastMovez = (min.y + max.y) * 0.5f;
         lastMovey = (min.z + max.z) * 0.5f;
         lowest = min.y;
-        LOGI("Loaded model with %d vertices", count);
+        loaded_stats_ = ComputeLoadedMeshStats(reconstruction.scene.static_meshes_);
+        LOGI("Loaded model with %d vertices (%d tris)", count, loaded_stats_.triangleCount);
         reconstruction.render_mutex_.unlock();
         reconstruction.binder_mutex_.unlock();
         return count > 0;
@@ -983,8 +1001,25 @@ namespace oc {
         reconstruction.render_mutex_.unlock();
     }
 
+    void App::SetRenderMode(int mode) {
+        std::lock_guard<std::mutex> lock(reconstruction.render_mutex_);
+        const int clamped = std::max(0, std::min(3, mode));
+        reconstruction.scene.renderMode = clamped;
+        reconstruction.scene.showNormals = (clamped == 3);
+    }
+
+    bool App::ExportModel(std::string inputPath, std::string outputPath, int format) {
+        return ExportModelFile(inputPath, outputPath, format);
+    }
+
+    ExportMeshStats App::GetModelStats() {
+        std::lock_guard<std::mutex> lock(reconstruction.render_mutex_);
+        return loaded_stats_;
+    }
+
     void App::ShowNormals(bool on) {
         reconstruction.scene.showNormals = on;
+        reconstruction.scene.renderMode = on ? 3 : 0;
     }
 
     void App::ApplySelection(float x, float y, bool triangle) {
@@ -1138,6 +1173,53 @@ Java_com_lvonasek_arcore3dscanner_main_JNI_getPointCount(JNIEnv*, jclass) {
 JNIEXPORT jfloat JNICALL
 Java_com_lvonasek_arcore3dscanner_main_JNI_getDepthAccuracyMm(JNIEnv*, jclass) {
     return app.GetDepthAccuracyMm();
+}
+
+JNIEXPORT jint JNICALL
+Java_com_lvonasek_arcore3dscanner_main_JNI_getLightCondition(JNIEnv*, jclass) {
+    return app.GetLightCondition();
+}
+
+JNIEXPORT jfloat JNICALL
+Java_com_lvonasek_arcore3dscanner_main_JNI_getAiGamma(JNIEnv*, jclass) {
+    return app.GetAiGamma();
+}
+
+JNIEXPORT void JNICALL
+Java_com_lvonasek_arcore3dscanner_main_JNI_setLowLightCamera(JNIEnv*, jclass, jboolean on) {
+    app.SetLowLightCamera(on);
+}
+
+JNIEXPORT void JNICALL
+Java_com_lvonasek_arcore3dscanner_main_JNI_setRenderMode(JNIEnv*, jclass, jint mode) {
+    app.SetRenderMode(mode);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_lvonasek_arcore3dscanner_main_JNI_exportModel(
+        JNIEnv* env, jclass, jbyteArray inputPath, jbyteArray outputPath, jint format) {
+    return (jboolean) app.ExportModel(jbyteArray2string(env, inputPath),
+                                      jbyteArray2string(env, outputPath),
+                                      format);
+}
+
+JNIEXPORT jfloatArray JNICALL
+Java_com_lvonasek_arcore3dscanner_main_JNI_getModelStats(JNIEnv* env, jclass) {
+    const oc::ExportMeshStats stats = app.GetModelStats();
+    jfloat values[7] = {
+        static_cast<float>(stats.vertexCount),
+        static_cast<float>(stats.triangleCount),
+        static_cast<float>(stats.submeshCount),
+        stats.sizeX,
+        stats.sizeY,
+        stats.sizeZ,
+        stats.surfaceAreaSqM
+    };
+    jfloatArray out = env->NewFloatArray(7);
+    if (out) {
+        env->SetFloatArrayRegion(out, 0, 7, values);
+    }
+    return out;
 }
 
 JNIEXPORT void JNICALL

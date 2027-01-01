@@ -23,7 +23,7 @@ namespace oc {
         }
 
         ArStatus SelectCamera(ArSession* session, bool front, bool preferDepthSensor,
-                              bool& outHasDepthSensor) {
+                              bool preferLowLightExposure, bool& outHasDepthSensor) {
             outHasDepthSensor = false;
             ArCameraConfigFilter* filter = nullptr;
             ArCameraConfigList* list = nullptr;
@@ -70,7 +70,8 @@ namespace oc {
                     candidates.push_back(candidate);
                 }
 
-                const int bestIdx = SelectBestCameraConfig(candidates, front, preferDepthSensor);
+                const int bestIdx = SelectBestCameraConfig(candidates, front, preferDepthSensor,
+                                                           preferLowLightExposure);
                 if (bestIdx >= 0 && bestIdx < count) {
                     ArCameraConfigList_getItem(session, list, bestIdx, camera);
                     result = ArSession_setCameraConfig(session, camera);
@@ -111,7 +112,8 @@ namespace oc {
         }
     }
 
-    ARCore::ARCore(void *env, void *context, bool faceMode, bool depthCamera, bool floorAssist)
+    ARCore::ARCore(void *env, void *context, bool faceMode, bool depthCamera, bool floorAssist,
+                   bool lowLightCamera)
         : face_mode_(faceMode), floor_assist_(floorAssist && !faceMode) {
 #ifndef ARCORE_BACKPORT
         if (!env || !context) return;
@@ -125,12 +127,12 @@ namespace oc {
 
         if (faceMode) {
             bool selectedDepth = false;
-            status_ = SelectCamera(ar_session_, true, false, selectedDepth);
+            status_ = SelectCamera(ar_session_, true, false, false, selectedDepth);
             if (status_ != AR_SUCCESS) return;
         } else {
-            // Prefer ToF when requested; otherwise pick best flagship 60fps / high-res back camera.
+            // Prefer ToF when requested; otherwise pick best flagship 60fps / low-light 30fps camera.
             bool selectedDepth = false;
-            if (SelectCamera(ar_session_, false, depthCamera, selectedDepth) == AR_SUCCESS) {
+            if (SelectCamera(ar_session_, false, depthCamera, lowLightCamera, selectedDepth) == AR_SUCCESS) {
                 has_depth_sensor = selectedDepth;
             }
         }
@@ -140,6 +142,7 @@ namespace oc {
         ArConfig_setPlaneFindingMode(ar_session_, config, floor_assist_ ?
             AR_PLANE_FINDING_MODE_HORIZONTAL : AR_PLANE_FINDING_MODE_DISABLED);
         ArConfig_setUpdateMode(ar_session_, config, AR_UPDATE_MODE_BLOCKING);
+        ArConfig_setLightEstimationMode(ar_session_, config, AR_LIGHT_ESTIMATION_MODE_AMBIENT_INTENSITY);
         if (faceMode) {
             ArConfig_setFocusMode(ar_session_, config, AR_FOCUS_MODE_FIXED);
             ArConfig_setAugmentedFaceMode(ar_session_, config, AR_AUGMENTED_FACE_MODE_MESH3D);
@@ -325,6 +328,22 @@ namespace oc {
         }
 
         frame_ready_ = true;
+        ArLightEstimate* light_est = nullptr;
+        ArLightEstimate_create(ar_session_, &light_est);
+        if (light_est) {
+            ArFrame_getLightEstimate(ar_session_, ar_frame_, light_est);
+            ArLightEstimateState light_state = AR_LIGHT_ESTIMATE_STATE_NOT_VALID;
+            ArLightEstimate_getState(ar_session_, light_est, &light_state);
+            if (light_state == AR_LIGHT_ESTIMATE_STATE_VALID) {
+                float intensity = -1.0f;
+                ArLightEstimate_getPixelIntensity(ar_session_, light_est, &intensity);
+                ambient_intensity_ = intensity;
+            } else {
+                ambient_intensity_ = -1.0f;
+            }
+            ArLightEstimate_destroy(light_est);
+        }
+
         ArCamera *ar_camera = nullptr;
         ArFrame_acquireCamera(ar_session_, ar_frame_, &ar_camera);
         if (!ar_camera) return false;
@@ -930,6 +949,21 @@ namespace oc {
             rgbView.width = guide_image_->GetWidth();
             rgbView.height = guide_image_->GetHeight();
             rgbView.rowStride = guide_image_->GetWidth() * 4;
+        }
+
+        opts.arAmbientIntensity = ambient_intensity_;
+        opts.adaptiveLighting = opts.guidedFilter || opts.temporalFusion || opts.aiFusion;
+        if (opts.adaptiveLighting) {
+            const LightingProfile lp = AnalyzeLighting(
+                rgbView.Valid() ? &rgbView : nullptr,
+                ambient_intensity_,
+                params.minConfidence,
+                opts.temporalDecay);
+            light_condition_.store(static_cast<int>(lp.condition), std::memory_order_relaxed);
+            ai_gamma_.store(lp.aiGamma, std::memory_order_relaxed);
+        } else {
+            light_condition_.store(static_cast<int>(LIGHT_NORMAL), std::memory_order_relaxed);
+            ai_gamma_.store(1.0f, std::memory_order_relaxed);
         }
 
         std::vector<Vec4> extracted;

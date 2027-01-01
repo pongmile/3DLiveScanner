@@ -8,7 +8,10 @@ import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.location.Location;
+import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.preference.PreferenceManager;
 import android.util.Log;
 import android.view.Display;
@@ -26,6 +29,7 @@ import android.widget.ProgressBar;
 import android.widget.RelativeLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.core.content.FileProvider;
 
@@ -34,9 +38,11 @@ import com.lvonasek.arcore3dscanner.R;
 import com.lvonasek.arcore3dscanner.ai.AiModelManager;
 import com.lvonasek.arcore3dscanner.ai.DeviceProfile;
 import com.lvonasek.arcore3dscanner.ai.LocalDepthEngine;
+import com.lvonasek.arcore3dscanner.ai.PowerGovernor;
 import com.lvonasek.arcore3dscanner.sketchfab.OAuth;
 import com.lvonasek.arcore3dscanner.ui.AbstractActivity;
 import com.lvonasek.arcore3dscanner.ui.CommonDialogs;
+import com.lvonasek.arcore3dscanner.ui.ScanCompleteDialog;
 import com.lvonasek.arcore3dscanner.ui.ScanPreset;
 import com.lvonasek.arcore3dscanner.ui.Service;
 import com.lvonasek.gles.GLESSurfaceView;
@@ -47,16 +53,23 @@ import com.lvonasek.utils.GPS;
 import com.lvonasek.arcore3dscanner.BuildConfig;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.Locale;
 
 import javax.microedition.khronos.egl.EGLConfig;
 import javax.microedition.khronos.opengles.GL10;
 
 public class Main extends AbstractActivity implements View.OnClickListener,
         GLESSurfaceView.Renderer, View.OnTouchListener {
+
+  public static final String EXTRA_JUST_FINISHED = "JUST_FINISHED";
+  private static final int REQ_EXPORT_SAF = 4102;
 
   private DistanceMeasuring mDistance;
   private GPS mGPS;
@@ -76,6 +89,28 @@ public class Main extends AbstractActivity implements View.OnClickListener,
   private ImageButton mUndoButton;
   private Button mEditorButton;
   private Button mThumbnailButton;
+  private LinearLayout mLayoutViewerBar;
+  private TextView mViewerStats;
+  private Button mRenderModeButton;
+  private int mRenderMode = 0;
+  private boolean mJustFinished = false;
+  private ExportFormat mPendingExportFormat = null;
+  private final Handler mPowerHandler = new Handler(Looper.getMainLooper());
+  private DeviceProfile mDeviceProfile;
+  private boolean mUserEnhance = true;
+  private boolean mUserAiReady = false;
+  private float mMaxDepthMeters = 4.5f;
+  private PowerGovernor.PowerModePref mPowerPref = PowerGovernor.PowerModePref.AUTO;
+  private final Runnable mPowerTick = new Runnable() {
+    @Override
+    public void run() {
+      if (isDestroyed() || isFinishing() || mCameraControl == null || mCameraControl.isViewMode() || !mARBinded) {
+        return;
+      }
+      applyPowerPolicy();
+      mPowerHandler.postDelayed(this, 3000);
+    }
+  };
   private float mRes = 0.02f;
   private int mViewCamera = 0;
 
@@ -160,11 +195,20 @@ public class Main extends AbstractActivity implements View.OnClickListener,
     boolean clear = pref.getBoolean(getString(R.string.pref_clear), true);
     boolean floor = pref.getBoolean(getString(R.string.pref_floor), true) && !isFaceModeOn(this) && !texturize;
     boolean enhance = pref.getBoolean(getString(R.string.pref_depth_enhance), true) && !isFaceModeOn(this) && !texturize;
+    boolean lowLight = pref.getBoolean(getString(R.string.pref_low_light), false) && !isFaceModeOn(this) && !texturize;
+    mPowerPref = PowerGovernor.PowerModePref.fromString(
+        pref.getString(getString(R.string.pref_power_mode), "auto"));
     String aiDepthPref = pref.getString(getString(R.string.pref_ai_depth), AiModelManager.PREF_MODE_AUTO);
     DeviceProfile profile = DeviceProfile.detect(this);
+    mDeviceProfile = profile;
     AiModelManager.ModelSpec activeAiModel = (!isFaceModeOn(this) && !texturize)
         ? AiModelManager.resolveActiveModel(this, aiDepthPref, profile) : null;
     boolean aiActive = activeAiModel != null;
+    mUserEnhance = enhance;
+    mUserAiReady = aiActive;
+    mMaxDepthMeters = (float) Math.max(1.0, Math.min(8.0, dmax));
+    PowerGovernor.Decision powerDecision = PowerGovernor.evaluate(
+        profile, PowerGovernor.sample(this), mPowerPref, mUserEnhance, mUserAiReady);
     boolean disto = false;
     boolean poses = pref.getBoolean(getString(R.string.pref_slow), false);
     boolean offst = pref.getBoolean(getString(R.string.pref_offset), true) && !poses;
@@ -210,9 +254,14 @@ public class Main extends AbstractActivity implements View.OnClickListener,
     String t = mToPostprocess != null ? mToPostprocess : getTempPath().getAbsolutePath();
     JNI.motionTrackingMessages = !isFaceModeOn(this);
     JNI.setTextureParams(decimation, texture_res, texture_max);
-    JNI.configureDepthEnhancement(enhance, enhance, aiActive,
-        profile.adaptive.bilateralRadius, profile.adaptive.maxDepthWidth,
-        (float) Math.max(1.0, Math.min(8.0, dmax)));
+    JNI.setLowLightCamera(lowLight);
+    JNI.configureDepthEnhancement(
+        powerDecision.guidedEnabled,
+        powerDecision.temporalEnabled,
+        powerDecision.aiEnabled,
+        powerDecision.bilateralRadius,
+        powerDecision.maxDepthWidth,
+        mMaxDepthMeters);
     if (!JNI.onARServiceConnected(this, res, dmin, dmax, noise, holes, poses, disto, offst,
                               flash, mode, clear, floor, t.getBytes())) {
       int status = JNI.getARStatus();
@@ -223,8 +272,14 @@ public class Main extends AbstractActivity implements View.OnClickListener,
     if (aiActive && m3drRunning) {
       File modelFile = AiModelManager.getModelFile(this, activeAiModel.id);
       mLocalDepthEngine.start(this, profile, activeAiModel, modelFile);
+      mLocalDepthEngine.setIntervalMs(powerDecision.aiIntervalMs);
+      mLocalDepthEngine.setPaused(!powerDecision.aiEnabled);
     } else {
       mLocalDepthEngine.stop();
+    }
+    mPowerHandler.removeCallbacks(mPowerTick);
+    if (m3drRunning) {
+      mPowerHandler.postDelayed(mPowerTick, 3000);
     }
     JNI.onToggleButtonClicked(m3drRunning);
     mCameraControl.updateView();
@@ -328,6 +383,10 @@ public class Main extends AbstractActivity implements View.OnClickListener,
     // Buttons and record info
     mEditorButton = findViewById(R.id.editor_button);
     mThumbnailButton = findViewById(R.id.thumbnail_button);
+    mLayoutViewerBar = findViewById(R.id.layout_viewer_bar);
+    mViewerStats = findViewById(R.id.viewer_stats);
+    mRenderModeButton = findViewById(R.id.render_mode_button);
+    mJustFinished = getIntent().getBooleanExtra(EXTRA_JUST_FINISHED, false);
 
     // Editor
     mLayoutEditor = findViewById(R.id.layout_editor);
@@ -544,7 +603,15 @@ public class Main extends AbstractActivity implements View.OnClickListener,
           };
           if (mOpenedFile.endsWith(Exporter.EXT_OBJ))
             mCameraControl.captureBitmap(false, mOpenedFile);
-          Main.this.runOnUiThread(() -> mProgress.setVisibility(View.GONE));
+          final float[] modelStats = JNI.getModelStats();
+          Main.this.runOnUiThread(() -> {
+            mProgress.setVisibility(View.GONE);
+            updateViewerStats(modelStats);
+            if (mJustFinished && !isFinishing() && !isDestroyed()) {
+              mJustFinished = false;
+              showExportStudio();
+            }
+          });
           mInitialised = true;
         }).start();
       }
@@ -582,6 +649,7 @@ public class Main extends AbstractActivity implements View.OnClickListener,
 
   @Override
   protected void onPause() {
+    mPowerHandler.removeCallbacks(mPowerTick);
     mLocalDepthEngine.stop();
     mGLView.setPaused(true);
     if (mGPS != null) mGPS.stop();
@@ -594,10 +662,27 @@ public class Main extends AbstractActivity implements View.OnClickListener,
 
   @Override
   protected void onDestroy() {
+    mPowerHandler.removeCallbacks(mPowerTick);
     mLocalDepthEngine.stop();
     mGLView.stop();
     if (mARBinded && !processing) JNI.onDestroy();
     super.onDestroy();
+  }
+
+  private void applyPowerPolicy() {
+    if (mDeviceProfile == null) {
+      mDeviceProfile = DeviceProfile.detect(this);
+    }
+    PowerGovernor.Decision d = PowerGovernor.evaluate(
+        mDeviceProfile, PowerGovernor.sample(this), mPowerPref, mUserEnhance, mUserAiReady);
+    JNI.configureDepthEnhancement(
+        d.guidedEnabled, d.temporalEnabled, d.aiEnabled,
+        d.bilateralRadius, d.maxDepthWidth, mMaxDepthMeters);
+    mLocalDepthEngine.setIntervalMs(d.aiIntervalMs);
+    mLocalDepthEngine.setPaused(!d.aiEnabled);
+    if (mIndicators != null) {
+      mIndicators.setPowerTier(d.tier);
+    }
   }
 
   private void stopForProcessing() {
@@ -706,6 +791,18 @@ public class Main extends AbstractActivity implements View.OnClickListener,
 
     if (!face && !floorplan && !pointcloud)
       mEditorButton.setVisibility(View.VISIBLE);
+    if (mLayoutViewerBar != null) {
+      mLayoutViewerBar.setVisibility(View.VISIBLE);
+    }
+    if (mRenderModeButton != null) {
+      updateRenderModeLabel();
+      mRenderModeButton.setVisibility(pointcloud ? View.GONE : View.VISIBLE);
+      mRenderModeButton.setOnClickListener(view -> {
+        mRenderMode = (mRenderMode + 1) % 4;
+        JNI.setRenderMode(mRenderMode);
+        updateRenderModeLabel();
+      });
+    }
     mEditorButton.setOnClickListener(view -> {
       resizeEditorToolbar();
 
@@ -713,6 +810,7 @@ public class Main extends AbstractActivity implements View.OnClickListener,
       mCameraControl.getVRButton().setVisibility(View.GONE);
       mThumbnailButton.setVisibility(View.GONE);
       mEditorButton.setVisibility(View.GONE);
+      if (mLayoutViewerBar != null) mLayoutViewerBar.setVisibility(View.GONE);
       mLayoutEditor.setVisibility(View.VISIBLE);
       getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
       mEditor.init(mEditorAction, mEditorMsg, mEditorSeek, mProgress, mEditorDeselect,Main.this);
@@ -729,64 +827,173 @@ public class Main extends AbstractActivity implements View.OnClickListener,
       mThumbnailButton.setVisibility(View.VISIBLE);
       mThumbnailButton.setOnClickListener(view -> {
         mDistance.reset();
-        CharSequence[] items;
-        if (isProVersion(this)) {
-          items = new CharSequence[]{
-                  getString(R.string.sketchfab_dialog_title),
-                  getString(R.string.screenshot),
-                  getString(R.string.videoshot)
-          };
-        } else {
-          items = new CharSequence[]{
-                  getString(R.string.sketchfab_dialog_title),
-                  getString(R.string.screenshot)
-          };
-        }
-
-        AlertDialog.Builder dialog = new AlertDialog.Builder(this);
-        dialog.setTitle(R.string.share_via);
-        dialog.setItems(items, (dialog1, which) -> {
-          switch (which) {
-            case 0:
-              mLayoutView.setVisibility(View.GONE);
-              mProgress.setVisibility(View.VISIBLE);
-              mEditorButton.setVisibility(View.GONE);
-              mThumbnailButton.setVisibility(View.GONE);
-              new Thread(() -> {
-                File folder = new File(mOpenedFile).getParentFile();
-                if ((folder == null) || (folder.getAbsolutePath().length() <= getPath(false).length())) {
-                  folder = new File(getPath(false));
-                }
-                final String zip = Exporter.compressModel(folder);
-                runOnUiThread(() -> {
-                  Intent intent = new Intent(Main.this, OAuth.class);
-                  intent.putExtra(AbstractActivity.FILE_KEY, zip);
-                  startActivity(intent);
-                  finish();
-                });
-              }).start();
-              break;
-            case 1:
-              captureScreenshot();
-              break;
-            case 2:
-              mCameraRecordYaw = 0;
-              mLayoutView.setVisibility(View.GONE);
-              mProgress.setVisibility(View.VISIBLE);
-              mEditorButton.setVisibility(View.GONE);
-              mThumbnailButton.setVisibility(View.GONE);
-              mRecording = true;
-              Recorder.setCustomRoot(getTempPath());
-              Recorder.setVideoDownscale(1280);
-              Recorder.setVideoFPS(30);
-              Recorder.startCapturingVideo(Main.this, false);
-              break;
-          }
-        });
-        dialog.show();
+        showExportStudio();
       });
     }
     mCameraControl.setViewerMode(face, floorplan);
+  }
+
+  private void updateRenderModeLabel() {
+    if (mRenderModeButton == null) return;
+    int res;
+    switch (mRenderMode) {
+      case 1:
+        res = R.string.render_mode_lit;
+        break;
+      case 2:
+        res = R.string.render_mode_clay;
+        break;
+      case 3:
+        res = R.string.render_mode_normals;
+        break;
+      default:
+        res = R.string.render_mode_textured;
+        break;
+    }
+    mRenderModeButton.setText(res);
+  }
+
+  private void updateViewerStats(float[] stats) {
+    if (mViewerStats == null) return;
+    if (stats != null && stats.length >= 7 && stats[1] > 0) {
+      String tris = ScanPreset.formatPointCount(Math.round(stats[1]));
+      mViewerStats.setText(String.format(Locale.US, "%s tris · %.1f×%.1f×%.1f m",
+          tris, stats[3], stats[4], stats[5]));
+    } else if (mOpenedFile != null) {
+      File parent = new File(mOpenedFile).getParentFile();
+      mViewerStats.setText(parent != null ? parent.getName() : new File(mOpenedFile).getName());
+    }
+  }
+
+  private void showExportStudio() {
+    if (mOpenedFile == null) return;
+    ScanCompleteDialog.show(this, mOpenedFile, true, new ScanCompleteDialog.ExportActionListener() {
+      @Override
+      public void onExportSave(ExportFormat format) {
+        mPendingExportFormat = format;
+        File parent = new File(mOpenedFile).getParentFile();
+        String base = parent != null ? parent.getName() : "3DScan";
+        String suggested = ExportFormat.sanitizeFilename(base, format.extension);
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType(format.mimeType);
+        intent.putExtra(Intent.EXTRA_TITLE, suggested);
+        try {
+          startActivityForResult(intent, REQ_EXPORT_SAF);
+        } catch (RuntimeException e) {
+          Log.w(TAG, "Document picker unavailable, falling back to share", e);
+          onExportShare(format);
+        }
+      }
+
+      @Override
+      public void onExportShare(ExportFormat format) {
+        mProgress.setVisibility(View.VISIBLE);
+        new Thread(() -> {
+          File out = ScanCompleteDialog.runExportToTemp(new File(mOpenedFile), format);
+          runOnUiThread(() -> {
+            mProgress.setVisibility(View.GONE);
+            if (out == null) {
+              Toast.makeText(Main.this, R.string.export_failed, Toast.LENGTH_LONG).show();
+              return;
+            }
+            Intent intent = new Intent(Intent.ACTION_SEND);
+            intent.setType(format.mimeType);
+            intent.putExtra(Intent.EXTRA_STREAM,
+                FileProvider.getUriForFile(Main.this, BuildConfig.APPLICATION_ID + ".provider", out));
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(intent, getString(R.string.share_via)));
+          });
+        }, "viewer-export-share").start();
+      }
+
+      @Override
+      public void onScreenshot() {
+        captureScreenshot();
+      }
+
+      @Override
+      public void onVideo() {
+        mCameraRecordYaw = 0;
+        mLayoutView.setVisibility(View.GONE);
+        if (mLayoutViewerBar != null) mLayoutViewerBar.setVisibility(View.GONE);
+        mProgress.setVisibility(View.VISIBLE);
+        mEditorButton.setVisibility(View.GONE);
+        mThumbnailButton.setVisibility(View.GONE);
+        mRecording = true;
+        Recorder.setCustomRoot(getTempPath());
+        Recorder.setVideoDownscale(1280);
+        Recorder.setVideoFPS(30);
+        Recorder.startCapturingVideo(Main.this, false);
+      }
+
+      @Override
+      public void onSketchfab() {
+        mLayoutView.setVisibility(View.GONE);
+        if (mLayoutViewerBar != null) mLayoutViewerBar.setVisibility(View.GONE);
+        mProgress.setVisibility(View.VISIBLE);
+        mEditorButton.setVisibility(View.GONE);
+        mThumbnailButton.setVisibility(View.GONE);
+        new Thread(() -> {
+          File folder = new File(mOpenedFile).getParentFile();
+          if ((folder == null) || (folder.getAbsolutePath().length() <= getPath(false).length())) {
+            folder = new File(getPath(false));
+          }
+          final String zip = Exporter.compressModel(folder);
+          runOnUiThread(() -> {
+            Intent intent = new Intent(Main.this, OAuth.class);
+            intent.putExtra(AbstractActivity.FILE_KEY, zip);
+            startActivity(intent);
+            finish();
+          });
+        }).start();
+      }
+    });
+  }
+
+  @Override
+  protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+    super.onActivityResult(requestCode, resultCode, data);
+    if (requestCode == REQ_EXPORT_SAF && resultCode == RESULT_OK && data != null && data.getData() != null) {
+      final Uri uri = data.getData();
+      final ExportFormat format = mPendingExportFormat;
+      mPendingExportFormat = null;
+      if (format == null || mOpenedFile == null) return;
+      mProgress.setVisibility(View.VISIBLE);
+      new Thread(() -> {
+        File out = ScanCompleteDialog.runExportToTemp(new File(mOpenedFile), format);
+        boolean ok = false;
+        if (out != null && out.isFile()) {
+          try (InputStream in = new FileInputStream(out);
+               OutputStream os = getContentResolver().openOutputStream(uri)) {
+            if (os != null) {
+              byte[] buf = new byte[65536];
+              int n;
+              while ((n = in.read(buf)) >= 0) {
+                os.write(buf, 0, n);
+              }
+              os.flush();
+              ok = true;
+            }
+          } catch (Exception e) {
+            Log.e(TAG, "SAF export failed", e);
+          } finally {
+            out.delete();
+          }
+        }
+        final boolean saved = ok;
+        final String name = ExportFormat.sanitizeFilename(
+            new File(mOpenedFile).getParentFile() != null
+                ? new File(mOpenedFile).getParentFile().getName() : "3DScan",
+            format.extension);
+        runOnUiThread(() -> {
+          mProgress.setVisibility(View.GONE);
+          Toast.makeText(Main.this,
+              saved ? getString(R.string.export_saved_ok, name) : getString(R.string.export_failed),
+              Toast.LENGTH_LONG).show();
+        });
+      }, "viewer-export-saf").start();
+    }
   }
 
   private void resizeEditorToolbar() {
@@ -851,6 +1058,7 @@ public class Main extends AbstractActivity implements View.OnClickListener,
           Recorder.stopCapturingVideo(Main.this, false);
           runOnUiThread(() -> {
             mLayoutView.setVisibility(View.VISIBLE);
+            if (mLayoutViewerBar != null) mLayoutViewerBar.setVisibility(View.VISIBLE);
             mProgress.setVisibility(View.GONE);
             mEditorButton.setVisibility(View.VISIBLE);
             mThumbnailButton.setVisibility(View.VISIBLE);

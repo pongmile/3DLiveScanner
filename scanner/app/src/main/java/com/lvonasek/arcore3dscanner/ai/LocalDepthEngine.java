@@ -32,6 +32,8 @@ public final class LocalDepthEngine {
     public static final int BACKEND_CPU = 7;
 
     private volatile boolean running;
+    private volatile boolean paused;
+    private volatile int dynamicIntervalMs = 150;
     private volatile int activeBackend = BACKEND_NONE;
     private Thread worker;
 
@@ -43,6 +45,14 @@ public final class LocalDepthEngine {
         return running;
     }
 
+    public void setIntervalMs(int intervalMs) {
+        this.dynamicIntervalMs = Math.max(50, Math.min(2000, intervalMs));
+    }
+
+    public void setPaused(boolean paused) {
+        this.paused = paused;
+    }
+
     public synchronized void start(Context context, DeviceProfile profile,
                                    AiModelManager.ModelSpec spec, File modelFile) {
         stop();
@@ -51,6 +61,8 @@ public final class LocalDepthEngine {
             return;
         }
         final Context appCtx = context.getApplicationContext();
+        dynamicIntervalMs = Math.max(50, profile.adaptive.aiIntervalMs);
+        paused = false;
         running = true;
         worker = new Thread(() -> runLoop(appCtx, profile, spec, modelFile), "LocalDepthAI");
         worker.setDaemon(true);
@@ -135,15 +147,37 @@ public final class LocalDepthEngine {
             final float[] outFloat = new float[outPixels];
             final byte[] outBytes = outIsFloat ? null : new byte[outPixels];
             final ByteBuffer outByteBuf = outIsFloat ? null : ByteBuffer.allocateDirect(outPixels).order(ByteOrder.nativeOrder());
-            final int intervalMs = Math.max(50, profile.adaptive.aiIntervalMs);
+            final float[] gammaLut = new float[256];
+            float lastGamma = -1.0f;
 
             while (running && !Thread.currentThread().isInterrupted()) {
+                if (paused) {
+                    try {
+                        Thread.sleep(200L);
+                    } catch (InterruptedException e) {
+                        break;
+                    }
+                    continue;
+                }
                 long startNs = System.nanoTime();
                 boolean hasFrame = JNI.grabAiRgbFrame(inW, inH, rgb);
                 if (hasFrame) {
                     if (inIsFloat) {
+                        float gamma = 1.0f;
+                        try {
+                            gamma = JNI.getAiGamma();
+                        } catch (UnsatisfiedLinkError ignored) {
+                            gamma = 1.0f;
+                        }
+                        if (Float.isNaN(gamma) || gamma < 0.4f || gamma > 1.8f) gamma = 1.0f;
+                        if (Math.abs(gamma - lastGamma) > 0.02f) {
+                            lastGamma = gamma;
+                            for (int k = 0; k < 256; ++k) {
+                                gammaLut[k] = (float) Math.pow(k / 255.0, gamma);
+                            }
+                        }
                         for (int i = 0; i < rgbCount; ++i) {
-                            inFloat[i] = (rgb[i] & 0xFF) * (1.0f / 255.0f);
+                            inFloat[i] = gammaLut[rgb[i] & 0xFF];
                         }
                         inBuf.writeFloat(inFloat);
                     } else {
@@ -177,7 +211,7 @@ public final class LocalDepthEngine {
                 }
 
                 long elapsedMs = (System.nanoTime() - startNs) / 1_000_000L;
-                long sleepMs = Math.max(16L, intervalMs - elapsedMs);
+                long sleepMs = Math.max(16L, dynamicIntervalMs - elapsedMs);
                 try {
                     Thread.sleep(sleepMs);
                 } catch (InterruptedException e) {

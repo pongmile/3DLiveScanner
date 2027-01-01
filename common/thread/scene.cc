@@ -8,6 +8,7 @@ namespace oc {
                      mixed_shader(0),
                      renderer(0),
                      showNormals(false),
+                     renderMode(0),
                      projectTexture(-1),
                      lastGrid(0),
                      textured_shader(0),
@@ -147,6 +148,7 @@ namespace oc {
                     textured_shader->UniformInt("u_texture", 2);
                     textured_shader->UniformFloat("u_uniform", uniform);
                     textured_shader->UniformFloat("u_uniformNormals", showNormals ? 1 : 0);
+                    textured_shader->UniformFloat("u_renderMode", static_cast<float>(showNormals ? 3 : renderMode));
                     textured_shader->UniformFloat("u_uniformPitch", uniformPitch);
                     textured_shader->UniformVec3("u_uniformPos", uniformPos.x, uniformPos.y, uniformPos.z);
                     renderer->Render(&mesh.vertices[0].x, &mesh.normals[0].x, &mesh.uv[0].s, mesh.colors.data(), mesh.vertices.size());
@@ -435,11 +437,29 @@ namespace oc {
         return "uniform sampler2D u_texture;\n"
                 "varying vec4 f_color;\n"
                 "varying vec2 v_uv;\n"
+                "varying vec3 v_norm;\n"
                 "uniform float u_uniformNormals;\n"
+                "uniform float u_renderMode;\n"
                 "void main() {\n"
-                "  vec4 color =  texture2D(u_texture, v_uv);\n"
+                "  vec4 color = texture2D(u_texture, v_uv);\n"
                 "  if (color.a < 0.5) discard;\n"
-                "  gl_FragColor = (1.0 - u_uniformNormals) * color - f_color;\n"
+                "  if (u_renderMode > 2.5 || u_uniformNormals > 0.5) {\n"
+                "    gl_FragColor = vec4(abs(0.5 * v_norm + 0.5), 1.0);\n"
+                "  } else if (u_renderMode > 1.5) {\n"
+                "    vec3 n = length(v_norm) > 0.001 ? normalize(v_norm) : vec3(0.0, 1.0, 0.0);\n"
+                "    float key = max(dot(n, normalize(vec3(0.35, 0.85, 0.45))), 0.0);\n"
+                "    float fill = max(dot(n, normalize(vec3(-0.5, -0.3, -0.7))), 0.0);\n"
+                "    float shade = 0.32 + 0.54 * key + 0.14 * fill;\n"
+                "    gl_FragColor = vec4(vec3(0.76, 0.79, 0.83) * shade - f_color.rgb, 1.0);\n"
+                "  } else if (u_renderMode > 0.5) {\n"
+                "    vec3 n = length(v_norm) > 0.001 ? normalize(v_norm) : vec3(0.0, 1.0, 0.0);\n"
+                "    float key = max(dot(n, normalize(vec3(0.35, 0.85, 0.45))), 0.0);\n"
+                "    float fill = max(dot(n, normalize(vec3(-0.5, -0.3, -0.7))), 0.0);\n"
+                "    float shade = 0.62 + 0.30 * key + 0.08 * fill;\n"
+                "    gl_FragColor = vec4(color.rgb * shade - f_color.rgb, 1.0);\n"
+                "  } else {\n"
+                "    gl_FragColor = (1.0 - u_uniformNormals) * color - f_color;\n"
+                "  }\n"
                 "}";
     }
 
@@ -450,13 +470,12 @@ namespace oc {
                 "attribute vec4 v_color;\n"
                 "varying vec4 f_color;\n"
                 "varying vec2 v_uv;\n"
+                "varying vec3 v_norm;\n"
                 "uniform mat4 MVP;\n"
                 "uniform float u_uniformNormals;\n"
                 "void main() {\n"
                 "  f_color = v_color;\n"
-                "  f_color.r -= abs(0.5 * v_normal.x + 0.5) * u_uniformNormals;\n"
-                "  f_color.g -= abs(0.5 * v_normal.y + 0.5) * u_uniformNormals;\n"
-                "  f_color.b -= abs(0.5 * v_normal.z + 0.5) * u_uniformNormals;\n"
+                "  v_norm = v_normal;\n"
                 "  v_uv.x = v_coord.x;\n"
                 "  v_uv.y = 1.0 - v_coord.y;\n"
                 "  gl_Position = MVP * v_vertex;\n"

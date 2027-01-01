@@ -9,6 +9,7 @@
 #include "depth_ai_fusion.h"
 #include "depth_floor.h"
 #include "depth_guided.h"
+#include "depth_lighting.h"
 #include "depth_plane.h"
 #include "depth_temporal.h"
 #include "depth_types.h"
@@ -31,6 +32,8 @@ namespace oc {
         float temporalMaxWeight;
         float maxDepthMeters;
         int maxFlagshipWidth;
+        float arAmbientIntensity;
+        bool adaptiveLighting;
 
         DepthEnhanceOptions()
             : guidedFilter(false),
@@ -41,7 +44,9 @@ namespace oc {
               temporalDecay(0.72f),
               temporalMaxWeight(4.5f),
               maxDepthMeters(4.5f),
-              maxFlagshipWidth(480) {}
+              maxFlagshipWidth(480),
+              arAmbientIntensity(-1.0f),
+              adaptiveLighting(false) {}
     };
 
     // Adaptive depth grid sampling step based on target reconstruction resolution.
@@ -121,6 +126,18 @@ namespace oc {
         const float minDepth = 0.05f + params.offset;
         const bool needConf = (floor != nullptr) || opts.aiFusion || opts.guidedFilter;
 
+        LightingProfile lightProfile;
+        int effectiveMinConf = params.minConfidence;
+        float effectiveSigmaR = 18.0f;
+        float effectiveTemporalDecay = opts.temporalDecay;
+        if (opts.adaptiveLighting) {
+            lightProfile = AnalyzeLighting(rgb, opts.arAmbientIntensity,
+                                           params.minConfidence, opts.temporalDecay);
+            effectiveMinConf = lightProfile.adaptiveMinConfidence;
+            effectiveSigmaR = lightProfile.adaptiveSigmaR;
+            effectiveTemporalDecay = lightProfile.adaptiveTemporalDecay;
+        }
+
         // Step A: Populate flat contiguous grid buffers for cache-friendly access.
         std::vector<float> rawDepth(total);
         std::vector<uint8_t> valid(total, 0);
@@ -143,7 +160,7 @@ namespace oc {
                 const float d = static_cast<float>(raw.Millimeters(x, y)) * 0.001f;
                 rawDepth[idx] = d;
                 const uint8_t score = scores.Confidence(x, y);
-                if (static_cast<int>(score) > params.minConfidence && d > 0.0f) {
+                if (static_cast<int>(score) > effectiveMinConf && d > 0.0f) {
                     valid[idx] = 1;
                     ++rawValidCount;
                 }
@@ -226,7 +243,8 @@ namespace oc {
             std::vector<float> filteredDepth;
             ApplyJointBilateralFilter(rawDepth, valid, confidence,
                                       floor ? &floorState : nullptr, rgb,
-                                      gw, gh, opts.bilateralRadius, safeRes, filteredDepth);
+                                      gw, gh, opts.bilateralRadius, safeRes, filteredDepth,
+                                      effectiveSigmaR);
             rawDepth.swap(filteredDepth);
 
             const int grazingRejected = RejectGrazingAndComputeWeights(
@@ -243,7 +261,7 @@ namespace oc {
             int temporalFused = 0;
             temporal->Fuse(rawDepth, valid, pointWeights, floor ? &floorState : nullptr,
                            basis, gw, gh, step, timestampSec,
-                           opts.temporalDecay, opts.temporalMaxWeight, temporalFused);
+                           effectiveTemporalDecay, opts.temporalMaxWeight, temporalFused);
             if (stats) stats->temporalFusedCount = temporalFused;
         }
 

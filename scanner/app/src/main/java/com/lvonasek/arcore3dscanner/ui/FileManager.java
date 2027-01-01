@@ -548,7 +548,9 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
         if (!resumed) return;
         if (success) {
           Toast.makeText(this, getString(R.string.data_saved) + " " + filename, Toast.LENGTH_LONG).show();
-          startActivity(new Intent(this, Main.class).putExtra(FILE_KEY, result.getAbsolutePath()));
+          startActivity(new Intent(this, Main.class)
+              .putExtra(FILE_KEY, result.getAbsolutePath())
+              .putExtra(Main.EXTRA_JUST_FINISHED, true));
         } else {
           Toast.makeText(this, R.string.scan_failed, Toast.LENGTH_LONG).show();
           refreshUI();

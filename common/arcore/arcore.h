@@ -20,7 +20,7 @@ namespace oc {
     class ARCore {
     public:
         ARCore(void *env, void *context, bool faceMode, bool depthCamera = false,
-               bool floorAssist = false);
+               bool floorAssist = false, bool lowLightCamera = false);
 
         ~ARCore();
 
@@ -104,6 +104,14 @@ namespace oc {
             return last_accuracy_mm_.load(std::memory_order_relaxed);
         }
 
+        int GetLightCondition() const {
+            return light_condition_.load(std::memory_order_relaxed);
+        }
+
+        float GetAiGamma() const {
+            return ai_gamma_.load(std::memory_order_relaxed);
+        }
+
         Image* GetDepthMap(bool confidence, bool increasing, int s = 1);
 
     private:
@@ -160,6 +168,9 @@ namespace oc {
         std::atomic<int> depth_mode_code_{0};
         std::atomic<int> last_point_count_{0};
         std::atomic<float> last_accuracy_mm_{-1.0f};
+        std::atomic<int> light_condition_{0};
+        std::atomic<float> ai_gamma_{1.0f};
+        float ambient_intensity_ = -1.0f;
         int viewportWidth = 0;
         int viewportHeight = 0;
         int64_t lastDepthTimestamp = -1;

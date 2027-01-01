@@ -42,6 +42,7 @@ namespace oc {
         GLSL* textured_shader;
         GLRenderer* renderer;
         bool showNormals;
+        int renderMode;
         int projectDepth;
         int projectTexture;
         glm::mat4 projectMatrix;

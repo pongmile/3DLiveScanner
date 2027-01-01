@@ -101,6 +101,10 @@ public class Settings extends PreferenceActivity {
     if (aiDepthPref instanceof ListPreference) {
       keepUpdated((ListPreference) aiDepthPref);
     }
+    Preference powerPref = findPreference(getString(R.string.pref_power_mode));
+    if (powerPref instanceof ListPreference) {
+      keepUpdated((ListPreference) powerPref);
+    }
     Preference aiModel = findPreference(getString(R.string.pref_ai_model));
     if (aiModel != null) {
       updateAiModelSummary(aiModel);

@@ -11,6 +11,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.lvonasek.arcore3dscanner.R;
+import com.lvonasek.arcore3dscanner.ai.PowerGovernor;
 import com.lvonasek.arcore3dscanner.ui.AbstractActivity;
 import com.lvonasek.arcore3dscanner.ui.ScanPreset;
 
@@ -30,6 +31,13 @@ public final class Indicators implements Runnable {
     private final TextView log;
     private final View icon;
     private String overrideMessage;
+    private PowerGovernor.PowerTier currentPowerTier = PowerGovernor.PowerTier.PERFORMANCE;
+
+    public void setPowerTier(PowerGovernor.PowerTier tier) {
+        if (tier != null) {
+            currentPowerTier = tier;
+        }
+    }
 
     public Indicators(AbstractActivity main) {
         this.main = main;
@@ -93,9 +101,19 @@ public final class Indicators implements Runnable {
             battery.setVisibility(percent < 0 ? View.GONE : View.VISIBLE);
             icon.setVisibility(battery.getVisibility());
             if (percent >= 0) {
-                battery.setText(main.getString(R.string.battery_badge, percent));
+                if (currentPowerTier == PowerGovernor.PowerTier.CRITICAL_PROTECT
+                        || currentPowerTier == PowerGovernor.PowerTier.THERMAL_SAVER) {
+                    battery.setText(main.getString(R.string.power_badge_cool, percent));
+                } else if (currentPowerTier == PowerGovernor.PowerTier.BALANCED) {
+                    battery.setText(main.getString(R.string.power_badge_eco, percent));
+                } else {
+                    battery.setText(main.getString(R.string.battery_badge, percent));
+                }
                 battery.setContentDescription(main.getString(R.string.battery_percent, percent));
-                battery.setTextColor(main.getColor(percent < 15 ? R.color.warning_text : R.color.ink));
+                boolean warn = percent < 15
+                        || currentPowerTier == PowerGovernor.PowerTier.CRITICAL_PROTECT
+                        || currentPowerTier == PowerGovernor.PowerTier.THERMAL_SAVER;
+                battery.setTextColor(main.getColor(warn ? R.color.warning_text : R.color.ink));
                 icon.setBackgroundResource(BATTERIES[(percent + 9) / 20]);
             }
             updateText(JNI.getEvent(main.getResources()));

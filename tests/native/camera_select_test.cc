@@ -92,6 +92,18 @@ namespace {
         assert(oc::SelectBestCameraConfig(mixed, true, true) == 3);
     }
 
+    void TestLowLightExposurePreference() {
+        std::vector<oc::CameraCandidate> candidates = {
+            {0, 1920, 1080, 640, 480, 30, 60, false, false},
+            {1, 1920, 1080, 640, 480, 15, 30, false, false},
+            {2, 3840, 2160, 1280, 720, 30, 30, false, false}
+        };
+        // Normal mode picks 60fps (0).
+        assert(oc::SelectBestCameraConfig(candidates, false, false, false) == 0);
+        // Low-light mode prefers 30fps longer exposure with sharpest texture (2).
+        assert(oc::SelectBestCameraConfig(candidates, false, false, true) == 2);
+    }
+
 }
 
 int main() {
@@ -100,6 +112,7 @@ int main() {
     TestTofPreferenceAndFallback();
     TestTextureAndCpuResolutionTieBreak();
     TestFrontCameraSelection();
+    TestLowLightExposurePreference();
     std::printf("camera_select_test: ALL PASSED\n");
     return 0;
 }

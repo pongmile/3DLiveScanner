@@ -8,6 +8,7 @@
 #include <arcore/session_recovery.h>
 #include <editor/effector.h>
 #include <editor/selector.h>
+#include <exporter/mesh_export.h>
 #include <thread/reconstr.h>
 
 namespace oc {
@@ -27,6 +28,12 @@ namespace oc {
         int GetDepthMode() const { return depth_mode; }
         int GetPointCount() const { return point_count; }
         float GetDepthAccuracyMm() const { return depth_accuracy_mm; }
+        int GetLightCondition() const { return light_condition; }
+        float GetAiGamma() const { return ai_gamma; }
+        void SetLowLightCamera(bool on) { cfg_low_light_ = on; }
+        void SetRenderMode(int mode);
+        bool ExportModel(std::string inputPath, std::string outputPath, int format);
+        ExportMeshStats GetModelStats();
         void ConfigureDepthEnhancement(bool guided, bool temporal, bool aiEnabled,
                                        int bilateralRadius, int maxDepthWidth, float maxDepthMeters);
         bool GrabAiRgbFrame(int dstW, int dstH, unsigned char* outRgb);
@@ -83,7 +90,12 @@ namespace oc {
         std::atomic<int> depth_mode{0};
         std::atomic<int> point_count{0};
         std::atomic<float> depth_accuracy_mm{-1.0f};
+        std::atomic<int> light_condition{0};
+        std::atomic<float> ai_gamma{1.0f};
+        std::atomic<bool> cfg_low_light_{false};
         std::atomic<bool> pause_requested{false};
+        double light_hint_since_ = 0.0;
+        ExportMeshStats loaded_stats_;
         std::mutex enhance_cfg_mutex_;
         bool cfg_guided_ = true;
         bool cfg_temporal_ = true;

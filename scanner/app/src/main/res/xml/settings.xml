@@ -80,6 +80,20 @@
                             android:key="@string/pref_ai_model"
                             android:title="@string/ai_model_title" />
 
+                        <ListPreference
+                            android:defaultValue="auto"
+                            android:entries="@array/power_mode_names"
+                            android:entryValues="@array/power_mode_values"
+                            android:key="@string/pref_power_mode"
+                            android:summary="@string/power_mode_summary"
+                            android:title="@string/power_mode_title" />
+
+                        <CheckBoxPreference
+                            android:defaultValue="false"
+                            android:key="@string/pref_low_light"
+                            android:summary="@string/low_light_summary"
+                            android:title="@string/low_light_title" />
+
                         <CheckBoxPreference
                             android:defaultValue="false"
                             android:key="@string/pref_fullhd"

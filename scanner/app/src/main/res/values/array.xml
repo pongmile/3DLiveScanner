@@ -56,4 +56,16 @@
         <item>@string/ai_depth_da2</item>
         <item>@string/ai_depth_da3</item>
     </string-array>
+
+    <string-array name="power_mode_values">
+        <item>auto</item>
+        <item>performance</item>
+        <item>saver</item>
+    </string-array>
+
+    <string-array name="power_mode_names">
+        <item>@string/power_mode_auto</item>
+        <item>@string/power_mode_perf</item>
+        <item>@string/power_mode_saver</item>
+    </string-array>
 </resources>

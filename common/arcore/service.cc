@@ -3,7 +3,8 @@
 
 namespace oc {
 
-    ARCoreService::ARCoreService(void *env, void *context, Mode mode, bool flashlight, bool floorAssist) {
+    ARCoreService::ARCoreService(void *env, void *context, Mode mode, bool flashlight,
+                                 bool floorAssist, bool lowLightCamera) {
         renderer = new GLRenderer();
         google = nullptr;
         huawei = nullptr;
@@ -12,7 +13,8 @@ namespace oc {
         if (mode >= HUAWEI_SFM)
             huawei = new AREngine(env, context, mode == Mode::HUAWEI_TOF, mode == Mode::HUAWEI_FACE, flashlight);
         else
-            google = new ARCore(env, context, mode == Mode::GOOGLE_FACE, mode == Mode::GOOGLE_TOF, floorAssist);
+            google = new ARCore(env, context, mode == Mode::GOOGLE_FACE, mode == Mode::GOOGLE_TOF,
+                                floorAssist, lowLightCamera);
     }
 
     ARCoreService::~ARCoreService() {
@@ -321,5 +323,13 @@ namespace oc {
 
     float ARCoreService::GetLastAccuracyMm() const {
         return google ? google->GetLastAccuracyMm() : -1.0f;
+    }
+
+    int ARCoreService::GetLightCondition() const {
+        return google ? google->GetLightCondition() : 0;
+    }
+
+    float ARCoreService::GetAiGamma() const {
+        return google ? google->GetAiGamma() : 1.0f;
     }
 }

@@ -25,4 +25,6 @@
     <string name="pref_depth_enhance" translatable="false">pref_depth_enhance</string>
     <string name="pref_ai_depth" translatable="false">pref_ai_depth</string>
     <string name="pref_ai_model" translatable="false">pref_ai_model</string>
+    <string name="pref_power_mode" translatable="false">pref_power_mode</string>
+    <string name="pref_low_light" translatable="false">pref_low_light</string>
 </resources>

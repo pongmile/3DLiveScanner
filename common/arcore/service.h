@@ -21,7 +21,7 @@ namespace oc {
         };
 
         ARCoreService(void *env, void *context, Mode mode = GOOGLE_SFM, bool flashlight = false,
-                      bool floorAssist = false);
+                      bool floorAssist = false, bool lowLightCamera = false);
 
         ~ARCoreService();
 
@@ -113,6 +113,10 @@ namespace oc {
                            bool isInverseDepth, int backendCode, float inferenceMs);
 
         float GetLastAccuracyMm() const;
+
+        int GetLightCondition() const;
+
+        float GetAiGamma() const;
 
     private:
         ARCore* google;

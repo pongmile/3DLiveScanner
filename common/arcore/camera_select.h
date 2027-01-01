@@ -19,7 +19,9 @@ namespace oc {
     };
 
     namespace detail {
-        inline int64_t ScoreCameraCandidate(const CameraCandidate& c, bool preferDepthSensor) {
+        inline int64_t ScoreCameraCandidate(const CameraCandidate& c,
+                                            bool preferDepthSensor,
+                                            bool preferLowLightExposure = false) {
             constexpr int64_t kMaxDim = 16384;
             constexpr int64_t kFhdPixels = 1920LL * 1080LL;
             constexpr int64_t kUhdPixels = 3840LL * 2160LL;
@@ -34,14 +36,28 @@ namespace oc {
             const int64_t texPixels = tw * th;
             const int64_t imgPixels = iw * ih;
 
-            // 1. FPS tier: strongly prefer >= 60fps for smoother tracking and lower motion blur.
+            // 1. FPS tier: normally strongly prefer >= 60fps for smoother tracking and lower blur.
+            //    When low-light exposure mode is requested, prefer 30fps (24..35) so the ISP gets
+            //    2x longer shutter exposure (~33ms vs 16.6ms) with significantly less ISO noise.
             int64_t score = 0;
-            if (c.maxFps >= 60) {
-                score += 1000000000LL;
-            } else if (c.maxFps >= 30) {
-                score += 500000000LL;
-            } else if (c.maxFps > 0) {
-                score += static_cast<int64_t>(c.maxFps) * 10000000LL;
+            if (preferLowLightExposure) {
+                if (c.maxFps >= 24 && c.maxFps <= 35) {
+                    score += 1000000000LL;
+                } else if (c.minFps >= 15 && c.minFps <= 30 && c.maxFps >= 30) {
+                    score += 800000000LL;
+                } else if (c.maxFps >= 60) {
+                    score += 500000000LL;
+                } else if (c.maxFps > 0) {
+                    score += static_cast<int64_t>(c.maxFps) * 10000000LL;
+                }
+            } else {
+                if (c.maxFps >= 60) {
+                    score += 1000000000LL;
+                } else if (c.maxFps >= 30) {
+                    score += 500000000LL;
+                } else if (c.maxFps > 0) {
+                    score += static_cast<int64_t>(c.maxFps) * 10000000LL;
+                }
             }
 
             // 2. GPU texture resolution: prefer sharper texture up to 1080p, plus modest bonus up to 4K.
@@ -77,7 +93,8 @@ namespace oc {
     // Returns candidate.index of the best configuration, or -1 if no matching camera exists.
     inline int SelectBestCameraConfig(const std::vector<CameraCandidate>& candidates,
                                       bool front,
-                                      bool preferDepthSensor) {
+                                      bool preferDepthSensor,
+                                      bool preferLowLightExposure = false) {
         std::vector<const CameraCandidate*> eligible;
         eligible.reserve(candidates.size());
 
@@ -97,7 +114,7 @@ namespace oc {
 
         for (const CameraCandidate* c : eligible) {
             if (requireDepth && !c->hasDepthSensor) continue;
-            const int64_t s = detail::ScoreCameraCandidate(*c, preferDepthSensor);
+            const int64_t s = detail::ScoreCameraCandidate(*c, preferDepthSensor, preferLowLightExposure);
             if (!hasBest || s > bestScore) {
                 hasBest = true;
                 bestScore = s;

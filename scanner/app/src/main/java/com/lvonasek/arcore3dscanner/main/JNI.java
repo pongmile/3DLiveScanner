@@ -37,6 +37,18 @@ public class JNI
 
   public static native float getDepthAccuracyMm();
 
+  public static native int getLightCondition();
+
+  public static native float getAiGamma();
+
+  public static native void setLowLightCamera(boolean on);
+
+  public static native void setRenderMode(int mode);
+
+  public static native boolean exportModel(byte[] inputPath, byte[] outputPath, int format);
+
+  public static native float[] getModelStats();
+
   public static native void configureDepthEnhancement(boolean guided, boolean temporal,
                                                       boolean aiEnabled, int bilateralRadius,
                                                       int maxDepthWidth, float maxDepthMeters);
@@ -158,6 +170,8 @@ public class JNI
     if (motionTrackingMessages) {
       event = event.replace("MT_INIT", "");
       event = event.replace("MT_DEPTH", r.getString(R.string.event_depth));
+      event = event.replace("MT_LOW_LIGHT", r.getString(R.string.event_low_light));
+      event = event.replace("MT_BRIGHT_GLARE", r.getString(R.string.event_bright_glare));
       event = event.replace("MT_JUMP", r.getString(R.string.jump));
       event = event.replace("MT_LOST", r.getString(R.string.event_features) + "\n" + r.getString(R.string.move));
     } else {

@@ -32,6 +32,7 @@ LOCAL_SRC_FILES := ../../../../../common/arcore/arcore.cc \
                    ../../../../../common/exporter/csvposes.cc \
                    ../../../../../common/exporter/exporter.cc \
                    ../../../../../common/exporter/floorpln.cc \
+                   ../../../../../common/exporter/mesh_export_io.cc \
                    ../../../../../common/gl/camera.cc \
                    ../../../../../common/gl/glsl.cc \
                    ../../../../../common/gl/renderer.cc \
