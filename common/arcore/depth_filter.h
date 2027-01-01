@@ -13,6 +13,7 @@
 #include "depth_plane.h"
 #include "depth_temporal.h"
 #include "depth_types.h"
+#include "pose_refine.h"
 
 namespace oc {
 
@@ -104,7 +105,8 @@ namespace oc {
                                            double timestampSec,
                                            std::vector<Vec4>& outPoints,
                                            const SupportPlane* floor = nullptr,
-                                           DepthAccuracyStats* stats = nullptr) {
+                                           DepthAccuracyStats* stats = nullptr,
+                                           PoseRefiner* refiner = nullptr) {
         outPoints.clear();
         if (stats) *stats = DepthAccuracyStats();
         if (!raw.Valid(2) || !scores.Valid(1) || !scores.Matches(raw)) return;
@@ -253,6 +255,17 @@ namespace oc {
             if (stats) stats->grazingRejectedCount = grazingRejected;
         }
 
+        // Step B2.5: Optional 6-DOF projective point-to-plane pose refinement.
+        DepthRayBasis activeBasis = basis;
+        if (refiner != nullptr) {
+            const PoseRefineResult pr = refiner->Refine(
+                rawDepth, valid, activeBasis, gw, gh, step, timestampSec);
+            if (pr.applied) {
+                activeBasis = ApplyRigidToBasis(activeBasis, pr.deltaWorld);
+                if (stats) stats->poseRefineShiftMm = pr.shiftMm;
+            }
+        }
+
         // Step B3: Optional multi-frame pose-reprojected temporal depth fusion.
         if (opts.temporalFusion && temporal != nullptr) {
             if (pointWeights.empty()) {
@@ -260,7 +273,7 @@ namespace oc {
             }
             int temporalFused = 0;
             temporal->Fuse(rawDepth, valid, pointWeights, floor ? &floorState : nullptr,
-                           basis, gw, gh, step, timestampSec,
+                           activeBasis, gw, gh, step, timestampSec,
                            effectiveTemporalDecay, opts.temporalMaxWeight, temporalFused);
             if (stats) stats->temporalFusedCount = temporalFused;
         }
@@ -322,13 +335,13 @@ namespace oc {
         auto toPoint3 = [&](int x, int y, float depth) -> Vec3 {
             const float fx = static_cast<float>(x) + 0.5f;
             const float fy = static_cast<float>(y) + 0.5f;
-            const float dirX = basis.origin.x + basis.dx.x * fx + basis.dy.x * fy;
-            const float dirY = basis.origin.y + basis.dx.y * fx + basis.dy.y * fy;
-            const float dirZ = basis.origin.z + basis.dx.z * fx + basis.dy.z * fy;
+            const float dirX = activeBasis.origin.x + activeBasis.dx.x * fx + activeBasis.dy.x * fy;
+            const float dirY = activeBasis.origin.y + activeBasis.dx.y * fx + activeBasis.dy.y * fy;
+            const float dirZ = activeBasis.origin.z + activeBasis.dx.z * fx + activeBasis.dy.z * fy;
             return {
-                basis.cam.x + dirX * depth,
-                basis.cam.y + dirY * depth,
-                basis.cam.z + dirZ * depth
+                activeBasis.cam.x + dirX * depth,
+                activeBasis.cam.y + dirY * depth,
+                activeBasis.cam.z + dirZ * depth
             };
         };
 

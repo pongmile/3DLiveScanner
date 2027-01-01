@@ -27,4 +27,5 @@
     <string name="pref_ai_model" translatable="false">pref_ai_model</string>
     <string name="pref_power_mode" translatable="false">pref_power_mode</string>
     <string name="pref_low_light" translatable="false">pref_low_light</string>
+    <string name="pref_pose_refine" translatable="false">pref_pose_refine</string>
 </resources>

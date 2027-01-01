@@ -36,7 +36,7 @@ final class AiModelDialog {
             items[i] = spec.displayName + " (" + spec.approxSizeMb + " MB)\n" + state + suffix;
         }
 
-        new AlertDialog.Builder(activity)
+        AlertDialog dlg = new AlertDialog.Builder(activity)
                 .setTitle(activity.getString(R.string.ai_model_dialog_title, profile.adaptive.hardwareSummary))
                 .setItems(items, (dialog, which) -> {
                     AiModelManager.ModelSpec chosen = catalog.get(which);
@@ -47,11 +47,13 @@ final class AiModelDialog {
                     }
                 })
                 .setNegativeButton(android.R.string.cancel, null)
-                .show();
+                .create();
+        GlassStyle.applyDialogGlass(dlg, activity);
+        dlg.show();
     }
 
     private static void confirmDelete(Activity activity, AiModelManager.ModelSpec spec, Runnable onChanged) {
-        new AlertDialog.Builder(activity)
+        AlertDialog dlg = new AlertDialog.Builder(activity)
                 .setTitle(spec.displayName)
                 .setMessage(activity.getString(R.string.ai_model_delete_confirm, spec.displayName))
                 .setPositiveButton(R.string.delete, (d, w) -> {
@@ -59,7 +61,9 @@ final class AiModelDialog {
                     if (onChanged != null) onChanged.run();
                 })
                 .setNegativeButton(android.R.string.cancel, null)
-                .show();
+                .create();
+        GlassStyle.applyDialogGlass(dlg, activity);
+        dlg.show();
     }
 
     private static void download(Activity activity, AiModelManager.ModelSpec spec, Runnable onChanged) {
@@ -85,6 +89,7 @@ final class AiModelDialog {
                 (d, w) -> {
                     if (workerRef[0] != null) workerRef[0].interrupt();
                 });
+        GlassStyle.applyDialogGlass(progressDialog, activity);
         progressDialog.show();
 
         Thread t = new Thread(() -> {

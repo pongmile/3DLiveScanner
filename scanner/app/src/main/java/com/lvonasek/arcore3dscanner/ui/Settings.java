@@ -93,17 +93,20 @@ public class Settings extends PreferenceActivity {
     }
 
     //update items
-    Preference resolutionPref = findPreference(getString(R.string.pref_resolution));
-    if (resolutionPref instanceof ListPreference) {
-      keepUpdated((ListPreference) resolutionPref);
-    }
-    Preference aiDepthPref = findPreference(getString(R.string.pref_ai_depth));
-    if (aiDepthPref instanceof ListPreference) {
-      keepUpdated((ListPreference) aiDepthPref);
-    }
-    Preference powerPref = findPreference(getString(R.string.pref_power_mode));
-    if (powerPref instanceof ListPreference) {
-      keepUpdated((ListPreference) powerPref);
+    String[] listKeys = {
+        getString(R.string.pref_resolution),
+        getString(R.string.pref_ai_depth),
+        getString(R.string.pref_power_mode),
+        getString(R.string.pref_limit),
+        getString(R.string.pref_noise),
+        getString(R.string.pref_decimation),
+        getString(R.string.pref_textures)
+    };
+    for (String key : listKeys) {
+      Preference p = findPreference(key);
+      if (p instanceof ListPreference) {
+        keepUpdated((ListPreference) p);
+      }
     }
     Preference aiModel = findPreference(getString(R.string.pref_ai_model));
     if (aiModel != null) {

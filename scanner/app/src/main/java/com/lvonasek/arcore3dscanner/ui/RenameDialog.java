@@ -40,7 +40,7 @@ public class RenameDialog {
         renameDlg.setNegativeButton(context.getString(android.R.string.cancel), null);
 
         AlertDialog d = renameDlg.create();
-        d.getWindow().setBackgroundDrawable(context.getDrawable(com.lvonasek.arcore3dscanner.R.drawable.background_dialog));
+        GlassStyle.applyDialogGlass(d, context);
         d.show();
 
         String name = key;

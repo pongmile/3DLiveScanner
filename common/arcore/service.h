@@ -118,6 +118,16 @@ namespace oc {
 
         float GetAiGamma() const;
 
+        int GetTrackingQuality() const;
+
+        int GetTrackingState() const;
+
+        float GetDriftMm() const;
+
+        void SetPoseRefinement(bool on);
+
+        bool ConsumeCatastrophicJump();
+
     private:
         ARCore* google;
         AREngine* huawei;

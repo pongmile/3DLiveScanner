@@ -130,6 +130,7 @@ namespace oc {
         int spikeRejectedCount;
         float aiAlignRmseMm;
         float aiInlierRatio;
+        float poseRefineShiftMm;
         bool aiApplied;
 
         DepthAccuracyStats()
@@ -140,6 +141,7 @@ namespace oc {
               spikeRejectedCount(0),
               aiAlignRmseMm(-1.0f),
               aiInlierRatio(0.0f),
+              poseRefineShiftMm(0.0f),
               aiApplied(false) {}
     };
 

@@ -90,6 +90,7 @@ namespace oc {
         depth_accuracy_mm = -1.0f;
         ar->SetOffset(offset ? (float) fabs(res) : 0);
         ar->SetResolution((float)fabs(res));
+        ar->SetPoseRefinement(cfg_pose_refine_.load(std::memory_order_relaxed));
         {
             std::lock_guard<std::mutex> lock(enhance_cfg_mutex_);
             ar->ConfigureEnhancement(cfg_guided_, cfg_temporal_, cfg_ai_,
@@ -253,15 +254,25 @@ namespace oc {
                             }
                             if (reconstruction.t3dr_is_running_) {
                                 const int lc = ar->GetLightCondition();
+                                const int ts = ar->GetTrackingState();
                                 if (lc == 2 || lc == 3) {
                                     if (light_hint_since_ <= 0.0) light_hint_since_ = now;
                                 } else {
                                     light_hint_since_ = 0.0;
                                 }
+                                if (ar->ConsumeCatastrophicJump() && reconstruction.tracked) {
+                                    reconstruction.jumped = true;
+                                }
                                 reconstruction.event_mutex_.lock();
                                 reconstruction.pose_feedback[0] = '\0';
-                                if (now - depth_seen > 3) {
+                                if (reconstruction.jumped) {
+                                    sprintf(reconstruction.pose_feedback, "MT_JUMP");
+                                } else if (now - depth_seen > 3) {
                                     sprintf(reconstruction.pose_feedback, "MT_DEPTH");
+                                } else if (ts == TRACK_RELOCALIZING) {
+                                    sprintf(reconstruction.pose_feedback, "MT_RELOCALIZING");
+                                } else if (ts == TRACK_TOO_FAST) {
+                                    sprintf(reconstruction.pose_feedback, "MT_TOO_FAST");
                                 } else if (light_hint_since_ > 0.0 && (now - light_hint_since_) > 2.0) {
                                     sprintf(reconstruction.pose_feedback,
                                             lc == 2 ? "MT_LOW_LIGHT" : "MT_BRIGHT_GLARE");
@@ -421,6 +432,9 @@ namespace oc {
             depth_accuracy_mm = ar->GetLastAccuracyMm();
             light_condition = ar->GetLightCondition();
             ai_gamma = ar->GetAiGamma();
+            tracking_quality = ar->GetTrackingQuality();
+            tracking_state = ar->GetTrackingState();
+            drift_mm = ar->GetDriftMm();
             reconstruction.scene.renderer->camera.projection = ar->GetProjection();
         }
         if (facemode) {
@@ -1001,6 +1015,12 @@ namespace oc {
         reconstruction.render_mutex_.unlock();
     }
 
+    void App::SetPoseRefinement(bool on) {
+        cfg_pose_refine_.store(on, std::memory_order_relaxed);
+        std::lock_guard<std::mutex> lock(reconstruction.render_mutex_);
+        if (ar) ar->SetPoseRefinement(on);
+    }
+
     void App::SetRenderMode(int mode) {
         std::lock_guard<std::mutex> lock(reconstruction.render_mutex_);
         const int clamped = std::max(0, std::min(3, mode));
@@ -1183,6 +1203,26 @@ Java_com_lvonasek_arcore3dscanner_main_JNI_getLightCondition(JNIEnv*, jclass) {
 JNIEXPORT jfloat JNICALL
 Java_com_lvonasek_arcore3dscanner_main_JNI_getAiGamma(JNIEnv*, jclass) {
     return app.GetAiGamma();
+}
+
+JNIEXPORT jint JNICALL
+Java_com_lvonasek_arcore3dscanner_main_JNI_getTrackingQuality(JNIEnv*, jclass) {
+    return app.GetTrackingQuality();
+}
+
+JNIEXPORT jint JNICALL
+Java_com_lvonasek_arcore3dscanner_main_JNI_getTrackingState(JNIEnv*, jclass) {
+    return app.GetTrackingState();
+}
+
+JNIEXPORT jfloat JNICALL
+Java_com_lvonasek_arcore3dscanner_main_JNI_getDriftMm(JNIEnv*, jclass) {
+    return app.GetDriftMm();
+}
+
+JNIEXPORT void JNICALL
+Java_com_lvonasek_arcore3dscanner_main_JNI_setPoseRefinement(JNIEnv*, jclass, jboolean on) {
+    app.SetPoseRefinement(on);
 }
 
 JNIEXPORT void JNICALL

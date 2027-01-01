@@ -11,6 +11,8 @@
 #include <arcore/depth_floor.h>
 #include <arcore/depth_temporal.h>
 #include <arcore/depth_types.h>
+#include <arcore/pose_refine.h>
+#include <arcore/tracking_guard.h>
 #include <data/image.h>
 #include <data/mesh.h>
 #include <gl/renderer.h>
@@ -112,6 +114,26 @@ namespace oc {
             return ai_gamma_.load(std::memory_order_relaxed);
         }
 
+        int GetTrackingQuality() const {
+            return tracking_quality_.load(std::memory_order_relaxed);
+        }
+
+        int GetTrackingState() const {
+            return tracking_state_.load(std::memory_order_relaxed);
+        }
+
+        float GetDriftMm() const {
+            return drift_mm_.load(std::memory_order_relaxed);
+        }
+
+        void SetPoseRefinement(bool on) {
+            pose_refine_enabled_.store(on, std::memory_order_relaxed);
+        }
+
+        bool ConsumeCatastrophicJump() {
+            return stability_guard_.ConsumeCatastrophicJump();
+        }
+
         Image* GetDepthMap(bool confidence, bool increasing, int s = 1);
 
     private:
@@ -170,12 +192,19 @@ namespace oc {
         std::atomic<float> last_accuracy_mm_{-1.0f};
         std::atomic<int> light_condition_{0};
         std::atomic<float> ai_gamma_{1.0f};
+        std::atomic<int> tracking_quality_{0};
+        std::atomic<int> tracking_state_{3};
+        std::atomic<float> drift_mm_{0.0f};
+        std::atomic<bool> pose_refine_enabled_{true};
         float ambient_intensity_ = -1.0f;
         int viewportWidth = 0;
         int viewportHeight = 0;
         int64_t lastDepthTimestamp = -1;
 
         Image* guide_image_ = nullptr;
+        AnchorDriftCorrector drift_corrector_;
+        PoseStabilityGuard stability_guard_;
+        PoseRefiner pose_refiner_;
         TemporalDepthFuser temporal_fuser_;
         mutable std::mutex enhance_mutex_;
         DepthEnhanceOptions enhance_opts_;

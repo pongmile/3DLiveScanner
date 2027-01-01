@@ -19,8 +19,8 @@
 
         <View
             android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:background="@color/overlay"/>
+            android:layout_height="52dp"
+            android:background="@drawable/scan_overlay"/>
 
 
         <LinearLayout
@@ -217,7 +217,6 @@
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
                 android:layout_weight="8000"
-                style="@android:style/Widget.Holo.SeekBar"
                 android:visibility="gone" />
 
             <Button

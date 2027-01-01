@@ -295,7 +295,7 @@ class FileAdapter extends BaseAdapter
     AlertDialog.Builder builder = new AlertDialog.Builder(mContext);
     builder.setView(R.layout.dialog_scan);
     Dialog dialog = builder.create();
-    dialog.getWindow().setBackgroundDrawable(mContext.getDrawable(R.drawable.background_dialog));
+    GlassStyle.applyDialogGlass(dialog, mContext);
     dialog.show();
     ((TextView)dialog.findViewById(R.id.name)).setText(R.string.export);
     View presetLabel = dialog.findViewById(R.id.preset_label);
@@ -307,16 +307,20 @@ class FileAdapter extends BaseAdapter
 
     ArrayList<Drawable> icons = new ArrayList<>();
     ArrayList<String> values = new ArrayList<>();
+    ArrayList<String> subtitles = new ArrayList<>();
     values.add(mContext.getString(R.string.export_model));
+    subtitles.add(mContext.getString(R.string.export_model_desc));
     values.add(mContext.getString(R.string.export_floorplan));
+    subtitles.add(mContext.getString(R.string.export_floorplan_desc));
     values.add(mContext.getString(R.string.export_pointcloud));
+    subtitles.add(mContext.getString(R.string.export_pointcloud_desc));
     icons.add(mContext.getDrawable(R.drawable.ic_type_scan));
     icons.add(mContext.getDrawable(R.drawable.ic_type_floorplan));
     icons.add(mContext.getDrawable(R.drawable.ic_type_pointcloud));
 
     SharedPreferences pref = PreferenceManager.getDefaultSharedPreferences(mContext);
     LinearLayout list = dialog.findViewById(R.id.list);
-    ArrayAdapterWithIcons.populate(list, values, icons, index -> {
+    ArrayAdapterWithIcons.populate(list, values, subtitles, icons, index -> {
       String mode = values.get(index);
       SharedPreferences.Editor e = pref.edit();
       e.putBoolean(mContext.getString(R.string.pref_later), true);
@@ -433,7 +437,7 @@ class FileAdapter extends BaseAdapter
     deleteDlg.setNegativeButton(mContext.getString(android.R.string.cancel), null);
 
     AlertDialog d = deleteDlg.create();
-    d.getWindow().setBackgroundDrawable(mContext.getDrawable(R.drawable.background_dialog));
+    GlassStyle.applyDialogGlass(d, mContext);
     d.show();
   }
 

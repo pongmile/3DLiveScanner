@@ -86,10 +86,11 @@ public final class ScanCompleteDialog {
         // Summary telemetry card
         LinearLayout card = new LinearLayout(activity);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(density, 12), dp(density, 10), dp(density, 12), dp(density, 10));
+        card.setPadding(dp(density, 14), dp(density, 12), dp(density, 14), dp(density, 12));
         GradientDrawable cardBg = new GradientDrawable();
-        cardBg.setColor(activity.getColor(R.color.panel));
-        cardBg.setCornerRadius(dp(density, 10));
+        cardBg.setColor(0x9E122032);
+        cardBg.setStroke(dp(density, 1), 0x36A8F4E9);
+        cardBg.setCornerRadius(dp(density, 16));
         card.setBackground(cardBg);
 
         if (stats != null && stats.length >= 7 && stats[1] > 0) {
@@ -155,17 +156,16 @@ public final class ScanCompleteDialog {
                 .setNegativeButton(R.string.export_done, null)
                 .create();
         dialogRef[0] = dialog;
-        if (dialog.getWindow() != null) {
-            dialog.getWindow().setBackgroundDrawable(activity.getDrawable(R.drawable.background_dialog));
-        }
+        GlassStyle.applyDialogGlass(dialog, activity);
 
         for (ExportFormat fmt : ExportFormat.values()) {
             LinearLayout row = new LinearLayout(activity);
             row.setOrientation(LinearLayout.VERTICAL);
-            row.setPadding(dp(density, 12), dp(density, 10), dp(density, 12), dp(density, 10));
+            row.setPadding(dp(density, 14), dp(density, 12), dp(density, 14), dp(density, 12));
             GradientDrawable rowBg = new GradientDrawable();
-            rowBg.setColor(activity.getColor(R.color.panel));
-            rowBg.setCornerRadius(dp(density, 8));
+            rowBg.setColor(0xA6132133);
+            rowBg.setStroke(dp(density, 1), 0x2AFFFFFF);
+            rowBg.setCornerRadius(dp(density, 16));
             row.setBackground(rowBg);
 
             TextView fmtTitle = new TextView(activity);
@@ -290,12 +290,10 @@ public final class ScanCompleteDialog {
         b.setText(text);
         b.setAllCaps(false);
         b.setTextSize(13f);
+        b.setTypeface(null, Typeface.BOLD);
         b.setTextColor(activity.getColor(R.color.canvas));
-        b.setPadding(dp(density, 8), 0, dp(density, 8), 0);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(activity.getColor(R.color.accent));
-        bg.setCornerRadius(dp(density, 6));
-        b.setBackground(bg);
+        b.setPadding(dp(density, 10), 0, dp(density, 10), 0);
+        b.setBackgroundResource(R.drawable.scan_chip_selected);
         return b;
     }
 
@@ -305,12 +303,8 @@ public final class ScanCompleteDialog {
         b.setAllCaps(false);
         b.setTextSize(13f);
         b.setTextColor(activity.getColor(R.color.ink));
-        b.setPadding(dp(density, 8), 0, dp(density, 8), 0);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(activity.getColor(R.color.canvas));
-        bg.setStroke(dp(density, 1), activity.getColor(R.color.divider));
-        bg.setCornerRadius(dp(density, 6));
-        b.setBackground(bg);
+        b.setPadding(dp(density, 10), 0, dp(density, 10), 0);
+        b.setBackgroundResource(R.drawable.scan_chip);
         return b;
     }
 

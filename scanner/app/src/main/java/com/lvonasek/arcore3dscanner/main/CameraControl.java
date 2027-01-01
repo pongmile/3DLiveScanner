@@ -480,22 +480,22 @@ public class CameraControl {
                 mOrbit = -1;
                 mMoveZ = floor + 1.7f; //1.7m as an average human height
                 mPitch = 0;
-                mFirstViewButton.setBackgroundColor(mActivity.getColor(android.R.color.holo_blue_bright));
+                mFirstViewButton.setBackgroundResource(com.lvonasek.arcore3dscanner.R.drawable.glass_toolbar_pill);
                 break;
             case ORBIT:
                 mOrbit = Math.max(5, Math.abs(mMoveZ - floor));
                 mMoveZ = floor + 0.5f; //0.5m as an average object size
-                mOrbitViewButton.setBackgroundColor(mActivity.getColor(android.R.color.holo_blue_bright));
+                mOrbitViewButton.setBackgroundResource(com.lvonasek.arcore3dscanner.R.drawable.glass_toolbar_pill);
                 break;
             case TOPDOWN:
                 mOrbit = -1;
                 mMoveZ = floor + 10.0f;
                 mPitch = (float) Math.toRadians(-90);
-                mTopViewButton.setBackgroundColor(mActivity.getColor(android.R.color.holo_blue_bright));
+                mTopViewButton.setBackgroundResource(com.lvonasek.arcore3dscanner.R.drawable.glass_toolbar_pill);
                 break;
             case VR:
                 mOrbit = -1;
-                mCardboardButton.setBackgroundColor(mActivity.getColor(android.R.color.holo_blue_bright));
+                mCardboardButton.setBackgroundResource(com.lvonasek.arcore3dscanner.R.drawable.glass_toolbar_pill);
                 break;
             case FLOORPLAN:
                 mOrbit = -1;

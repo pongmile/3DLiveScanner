@@ -68,6 +68,12 @@
                             android:summary="@string/depth_enhance_summary"
                             android:title="@string/depth_enhance_title" />
 
+                        <CheckBoxPreference
+                            android:defaultValue="true"
+                            android:key="@string/pref_pose_refine"
+                            android:summary="@string/pose_refine_summary"
+                            android:title="@string/pose_refine_title" />
+
                         <ListPreference
                             android:defaultValue="auto"
                             android:entries="@array/ai_depth_names"

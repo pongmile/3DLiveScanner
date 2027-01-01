@@ -98,6 +98,7 @@ public class Main extends AbstractActivity implements View.OnClickListener,
   private final Handler mPowerHandler = new Handler(Looper.getMainLooper());
   private DeviceProfile mDeviceProfile;
   private boolean mUserEnhance = true;
+  private boolean mUserPoseRefine = true;
   private boolean mUserAiReady = false;
   private float mMaxDepthMeters = 4.5f;
   private PowerGovernor.PowerModePref mPowerPref = PowerGovernor.PowerModePref.AUTO;
@@ -195,6 +196,7 @@ public class Main extends AbstractActivity implements View.OnClickListener,
     boolean clear = pref.getBoolean(getString(R.string.pref_clear), true);
     boolean floor = pref.getBoolean(getString(R.string.pref_floor), true) && !isFaceModeOn(this) && !texturize;
     boolean enhance = pref.getBoolean(getString(R.string.pref_depth_enhance), true) && !isFaceModeOn(this) && !texturize;
+    boolean poseRefine = pref.getBoolean(getString(R.string.pref_pose_refine), true) && !isFaceModeOn(this) && !texturize;
     boolean lowLight = pref.getBoolean(getString(R.string.pref_low_light), false) && !isFaceModeOn(this) && !texturize;
     mPowerPref = PowerGovernor.PowerModePref.fromString(
         pref.getString(getString(R.string.pref_power_mode), "auto"));
@@ -205,6 +207,7 @@ public class Main extends AbstractActivity implements View.OnClickListener,
         ? AiModelManager.resolveActiveModel(this, aiDepthPref, profile) : null;
     boolean aiActive = activeAiModel != null;
     mUserEnhance = enhance;
+    mUserPoseRefine = poseRefine;
     mUserAiReady = aiActive;
     dmax = Integer.parseInt(pref.getString(getString(R.string.pref_limit), "4"));
     mMaxDepthMeters = (float) Math.max(1.0, Math.min(8.0, dmax));
@@ -255,6 +258,7 @@ public class Main extends AbstractActivity implements View.OnClickListener,
     JNI.motionTrackingMessages = !isFaceModeOn(this);
     JNI.setTextureParams(decimation, texture_res, texture_max);
     JNI.setLowLightCamera(lowLight);
+    JNI.setPoseRefinement(poseRefine && powerDecision.tier != PowerGovernor.PowerTier.CRITICAL_PROTECT);
     JNI.configureDepthEnhancement(
         powerDecision.guidedEnabled,
         powerDecision.temporalEnabled,
@@ -675,6 +679,7 @@ public class Main extends AbstractActivity implements View.OnClickListener,
     }
     PowerGovernor.Decision d = PowerGovernor.evaluate(
         mDeviceProfile, PowerGovernor.sample(this), mPowerPref, mUserEnhance, mUserAiReady);
+    JNI.setPoseRefinement(mUserPoseRefine && d.tier != PowerGovernor.PowerTier.CRITICAL_PROTECT);
     JNI.configureDepthEnhancement(
         d.guidedEnabled, d.temporalEnabled, d.aiEnabled,
         d.bilateralRadius, d.maxDepthWidth, mMaxDepthMeters);

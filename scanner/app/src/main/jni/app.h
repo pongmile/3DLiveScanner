@@ -30,6 +30,10 @@ namespace oc {
         float GetDepthAccuracyMm() const { return depth_accuracy_mm; }
         int GetLightCondition() const { return light_condition; }
         float GetAiGamma() const { return ai_gamma; }
+        int GetTrackingQuality() const { return tracking_quality; }
+        int GetTrackingState() const { return tracking_state; }
+        float GetDriftMm() const { return drift_mm; }
+        void SetPoseRefinement(bool on);
         void SetLowLightCamera(bool on) { cfg_low_light_ = on; }
         void SetRenderMode(int mode);
         bool ExportModel(std::string inputPath, std::string outputPath, int format);
@@ -92,6 +96,10 @@ namespace oc {
         std::atomic<float> depth_accuracy_mm{-1.0f};
         std::atomic<int> light_condition{0};
         std::atomic<float> ai_gamma{1.0f};
+        std::atomic<int> tracking_quality{0};
+        std::atomic<int> tracking_state{3};
+        std::atomic<float> drift_mm{0.0f};
+        std::atomic<bool> cfg_pose_refine_{true};
         std::atomic<bool> cfg_low_light_{false};
         std::atomic<bool> pause_requested{false};
         double light_hint_since_ = 0.0;

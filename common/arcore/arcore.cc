@@ -201,7 +201,13 @@ namespace oc {
         has_coordinate_system_ = false;
         lastDepthTimestamp = -1;
         depth_missing_ = false;
+        drift_corrector_.Reset();
+        stability_guard_.Reset();
+        pose_refiner_.Reset();
         temporal_fuser_.Reset();
+        tracking_quality_.store(0, std::memory_order_relaxed);
+        tracking_state_.store(TRACK_LOST, std::memory_order_relaxed);
+        drift_mm_.store(0.0f, std::memory_order_relaxed);
         guide_image_ = nullptr;
         {
             std::lock_guard<std::mutex> lock(ai_mutex_);
@@ -219,7 +225,11 @@ namespace oc {
     void ARCore::OnPause() {
         if (resumed_) ArSession_pause(ar_session_);
         resumed_ = frame_ready_ = false;
+        stability_guard_.Reset();
+        pose_refiner_.Reset();
         temporal_fuser_.Reset();
+        tracking_quality_.store(0, std::memory_order_relaxed);
+        tracking_state_.store(TRACK_LOST, std::memory_order_relaxed);
     }
 
     bool ARCore::OnResume() {
@@ -365,6 +375,20 @@ namespace oc {
         sensor_view_mat = sensor_view * zero;
         if (face_mode_ || tracking == AR_TRACKING_STATE_TRACKING) {
             UpdateCapture(display_view, sensor_view);
+        }
+
+        if (!face_mode_) {
+            const glm::mat4 sensorCamToWorld = glm::inverse(sensor_view_mat);
+            const Vec3 camPos{sensorCamToWorld[3].x, sensorCamToWorld[3].y, sensorCamToWorld[3].z};
+            const Quat camQuat = QuatFromMat4ColMajor(glm::value_ptr(sensorCamToWorld));
+            const int anchorCount = static_cast<int>(GetActiveAnchors().size());
+            const TrackingStateCode tState = stability_guard_.Update(
+                camPos, camQuat, SteadySeconds(), tracking == AR_TRACKING_STATE_TRACKING, anchorCount);
+            tracking_state_.store(static_cast<int>(tState), std::memory_order_relaxed);
+            tracking_quality_.store(stability_guard_.Quality(), std::memory_order_relaxed);
+        } else {
+            tracking_state_.store(TRACK_OK, std::memory_order_relaxed);
+            tracking_quality_.store(100, std::memory_order_relaxed);
         }
 
         if (face_mode_) {
@@ -517,19 +541,45 @@ namespace oc {
 
     glm::mat4 ARCore::GetZeroTransform() {
 #ifndef ARCORE_BACKPORT
+        if (!ar_session_) return glm::mat4(1);
+        std::vector<TrackedAnchorSample> samples;
+        ArPose* ar_pose = nullptr;
+        ArPose_create(ar_session_, nullptr, &ar_pose);
+        if (!ar_pose) return glm::mat4(1);
+
+        auto pushAnchor = [&](const id3d& initId, ArAnchor* anchor, bool isZero) {
+            if (!anchor) return;
+            ArTrackingState state = AR_TRACKING_STATE_STOPPED;
+            ArAnchor_getTrackingState(ar_session_, anchor, &state);
+            if (state != AR_TRACKING_STATE_TRACKING) return;
+            ArAnchor_getPose(ar_session_, anchor, ar_pose);
+            const glm::mat4 liveMat = GetMatrix(ar_pose);
+            TrackedAnchorSample s;
+            s.initialPose = RigidFromMat4ColMajor(glm::value_ptr(initId.matrix));
+            s.livePose = RigidFromMat4ColMajor(glm::value_ptr(liveMat));
+            s.isZero = isZero;
+            samples.push_back(s);
+        };
+
         if (ar_zero_.second) {
-            float data[7] = {0, 0, 0, 1, 0, 0, 0};
-
-            ArPose *ar_pose;
-            ArPose_create(ar_session_, data, &ar_pose);
-            ArAnchor_getPose(ar_session_, ar_zero_.second, ar_pose);
-            glm::mat4 matrix = GetMatrix(ar_pose);
-            ArPose_destroy(ar_pose);
-
-            return matrix * glm::inverse(ar_zero_.first.matrix);
+            pushAnchor(ar_zero_.first, ar_zero_.second, true);
         }
-#endif
+        for (const auto& entry : ar_anchor_list) {
+            pushAnchor(entry.first, entry.second, false);
+        }
+        ArPose_destroy(ar_pose);
+
+        const glm::mat4 rawCam = glm::inverse(sensor_view_mat);
+        const Vec3 camPos{rawCam[3].x, rawCam[3].y, rawCam[3].z};
+        const RigidPose corrected = drift_corrector_.Update(samples, camPos);
+        drift_mm_.store(drift_corrector_.LastCorrectionMm(), std::memory_order_relaxed);
+
+        glm::mat4 out(1.0f);
+        RigidToMat4ColMajor(corrected, glm::value_ptr(out));
+        return out;
+#else
         return glm::mat4(1);
+#endif
     }
 
     bool ARCore::UpdateAnchor() {
@@ -549,9 +599,14 @@ namespace oc {
         ArHitResult_create(ar_session_, &hit);
         ArHitResultList_create(ar_session_, &hits);
         // A clean glossy floor might not provide a single point, hold on to its plane then.
+        static constexpr float kProbeCoords[5][2] = {
+            {0.50f, 0.50f}, {0.25f, 0.25f}, {0.75f, 0.25f}, {0.25f, 0.75f}, {0.75f, 0.75f}
+        };
         for (int pass = 0; pass < (floor_assist_ ? 2 : 1) && !valid; pass++)
-        for (float x = 0.25f; x <= 0.75f; x += 0.5f) {
-            for (float y = 0.25f; y <= 0.75f; y += 0.5f) {
+        for (int pi = 0; pi < 5; pi++) {
+            const float x = kProbeCoords[pi][0];
+            const float y = kProbeCoords[pi][1];
+            {
                 ArFrame_hitTest(ar_session_, ar_frame_, viewportWidth * x, viewportHeight * y, hits);
                 ArHitResultList_getSize(ar_session_, hits, &size);
                 for (int i = 0; i < size; i++) {
@@ -814,6 +869,11 @@ namespace oc {
         if (!frame_ready_ || !UpdateAnchor()) return;
         has_coordinate_system_ = true;
 
+        if (!face_mode_ && stability_guard_.ShouldSkipIntegration()) {
+            last_point_count_.store(0, std::memory_order_relaxed);
+            return;
+        }
+
         DepthEnhanceOptions opts;
         {
             std::lock_guard<std::mutex> lock(enhance_mutex_);
@@ -974,7 +1034,8 @@ namespace oc {
                                    opts.temporalFusion ? &temporal_fuser_ : nullptr,
                                    nowSec, extracted,
                                    floor >= 0 ? &planes[static_cast<size_t>(floor)] : nullptr,
-                                   &frameStats);
+                                   &frameStats,
+                                   pose_refine_enabled_.load(std::memory_order_relaxed) ? &pose_refiner_ : nullptr);
         const int step = ComputeDepthStep(depthWidth, resolution, opts.maxFlagshipWidth);
         depth_missing_ = extracted.size() * 8 < static_cast<size_t>(depthWidth / step) *
                                                 static_cast<size_t>(depthHeight / step);

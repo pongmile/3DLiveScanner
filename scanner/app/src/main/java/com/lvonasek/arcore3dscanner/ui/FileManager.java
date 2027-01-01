@@ -131,12 +131,12 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
 
   @Override
   public int getNavigationBarColor() {
-        return Color.BLACK;
-    }
+    return getColor(R.color.canvas);
+  }
 
   @Override
   public int getStatusBarColor() {
-    return Color.argb(255, 48, 48, 48);
+    return getColor(R.color.canvas);
   }
 
   @Override
@@ -268,7 +268,7 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
       dialog.setView(view);
 
       d = dialog.create();
-      d.getWindow().setBackgroundDrawable(getDrawable(R.drawable.background_dialog));
+      GlassStyle.applyDialogGlass(d, this);
       d.show();
       d.findViewById(R.id.button_ok).setVisibility(View.VISIBLE);
       d.findViewById(R.id.button_ok).setOnClickListener(v -> d.dismiss());
@@ -426,9 +426,7 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
     AlertDialog.Builder builder = new AlertDialog.Builder(this);
     builder.setView(R.layout.dialog_scan);
     Dialog dialog = builder.create();
-    if (dialog.getWindow() != null) {
-      dialog.getWindow().setBackgroundDrawable(getDrawable(R.drawable.background_dialog));
-    }
+    GlassStyle.applyDialogGlass(dialog, this);
     dialog.show();
 
     SharedPreferences pref = PreferenceManager.getDefaultSharedPreferences(FileManager.this);
@@ -484,19 +482,23 @@ public class FileManager extends AbstractActivity implements View.OnClickListene
 
     ArrayList<Drawable> icons = new ArrayList<>();
     ArrayList<String> values = new ArrayList<>();
+    ArrayList<String> subtitles = new ArrayList<>();
     {
       icons.add(getDrawable(R.drawable.ic_type_scan));
       values.add(getString(R.string.mode_realtime));
+      subtitles.add(getString(R.string.mode_realtime_desc));
       icons.add(getDrawable(R.drawable.ic_type_face));
       values.add(getString(R.string.mode_face));
+      subtitles.add(getString(R.string.mode_face_desc));
       if (isProVersion(this)) {
         icons.add(getDrawable(R.drawable.ic_type_dataset));
         values.add(getString(R.string.mode_dataset));
+        subtitles.add(getString(R.string.mode_dataset_desc));
       }
     }
 
     LinearLayout list = dialog.findViewById(R.id.list);
-    ArrayAdapterWithIcons.populate(list, values, icons, index -> {
+    ArrayAdapterWithIcons.populate(list, values, subtitles, icons, index -> {
       dialog.dismiss();
       showProgress();
 

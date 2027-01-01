@@ -28,7 +28,7 @@ public class CommonDialogs {
         });
         AlertDialog d = dialog.create();
         d.getWindow().setFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
-        d.getWindow().setBackgroundDrawableResource(com.lvonasek.arcore3dscanner.R.drawable.background_dialog);
+        GlassStyle.applyDialogGlass(d, context);
         d.setOnDismissListener(dialogInterface -> setImmersive(context.getWindow()));
         d.show();
 

@@ -27,8 +27,7 @@ final class UpdateDialog {
     UpdateDialog(Activity activity) {
         this.activity = activity;
         dialog = new AlertDialog.Builder(activity).setView(R.layout.dialog_update).create();
-        if (dialog.getWindow() != null)
-            dialog.getWindow().setBackgroundDrawable(activity.getDrawable(R.drawable.background_dialog));
+        GlassStyle.applyDialogGlass(dialog, activity);
         dialog.setCanceledOnTouchOutside(false);
         dialog.setOnDismissListener(d -> updater.removeListener(listener));
         dialog.show();

@@ -127,22 +127,39 @@ public final class Indicators implements Runnable {
         }
         int depthMode = 0;
         int pointCount = 0;
+        int trackQuality = 0;
+        int trackState = 0;
         try {
             depthMode = JNI.getDepthMode();
             pointCount = JNI.getPointCount();
+            trackQuality = JNI.getTrackingQuality();
+            trackState = JNI.getTrackingState();
         } catch (UnsatisfiedLinkError ignored) {
             // Native methods unavailable in non-AR mode or preview.
         }
         String modeLabel = getDepthModeLabel(depthMode);
-        String badgeText = pointCount > 0
-                ? main.getString(R.string.depth_badge_points, modeLabel, ScanPreset.formatPointCount(pointCount))
-                : modeLabel;
+        String badgeText;
+        if (pointCount > 0 && trackQuality > 0) {
+            badgeText = main.getString(R.string.depth_badge_points, modeLabel,
+                    ScanPreset.formatPointCount(pointCount)) + " · " + trackQuality + "%";
+        } else if (pointCount > 0) {
+            badgeText = main.getString(R.string.depth_badge_points, modeLabel,
+                    ScanPreset.formatPointCount(pointCount));
+        } else if (trackQuality > 0) {
+            badgeText = modeLabel + " · " + trackQuality + "%";
+        } else {
+            badgeText = modeLabel;
+        }
         depth.setVisibility(View.VISIBLE);
         if (!TextUtils.equals(depth.getText(), badgeText)) {
             depth.setText(badgeText);
         }
         int colorRes;
-        if (depthMode >= 1 && pointCount > 0) {
+        if (trackState == 1 || trackState == 2) {
+            colorRes = R.color.warning_text;
+        } else if (depthMode >= 1 && pointCount > 0 && trackQuality >= 75) {
+            colorRes = R.color.good_text;
+        } else if (depthMode >= 1 && pointCount > 0) {
             colorRes = R.color.accent;
         } else if (depthMode >= 1) {
             colorRes = R.color.ink;

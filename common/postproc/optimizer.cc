@@ -57,8 +57,11 @@ namespace oc {
             }
         }
 
-        //generate matrix
-        glm::vec3 xaxis = glm::normalize(glm::cross(glm::vec3(0, 1, 0), normal));
+        //generate matrix (guard against vertical normal collinear with Y-up axis)
+        const glm::vec3 refUp = (glm::abs(normal.y) > 0.99f)
+            ? glm::vec3(1.0f, 0.0f, 0.0f)
+            : glm::vec3(0.0f, 1.0f, 0.0f);
+        glm::vec3 xaxis = glm::normalize(glm::cross(refUp, normal));
         glm::vec3 yaxis = glm::normalize(glm::cross(normal, xaxis));
         glm::mat4 output(1);
         output[0][0] = xaxis.x;

@@ -292,4 +292,14 @@
     <string name="export_ply_desc">มาตรฐานสำหรับ MeshLab, CloudCompare และ Open3D</string>
     <string name="export_obj_zip_title">OBJ + MTL + เท็กซ์เจอร์ (ZIP)</string>
     <string name="export_obj_zip_desc">ไฟล์ชุดเต็มสำหรับโปรแกรม 3 มิติทั่วไป</string>
+    <string name="pose_refine_title">แก้การคลาดเคลื่อนและล็อกตำแหน่ง</string>
+    <string name="pose_refine_summary">เฉลี่ยหลายจุดยึดและปรับตำแหน่ง 6 แกนจากความลึก ลดอาการภาพซ้อนและเมชเคลื่อน</string>
+    <string name="event_too_fast">เคลื่อนกล้องเร็วเกินไป ชะลอลงเพื่อให้ภาพคมและแม่นขึ้น</string>
+    <string name="event_relocalizing">กำลังตั้งหลักตำแหน่ง ถือกล้องนิ่งสักครู่…</string>
+    <string name="mode_realtime_desc">สแกนห้องและวัตถุ 3 มิติเต็มรูปแบบด้วยความลึกแบบเรียลไทม์</string>
+    <string name="mode_face_desc">สแกนใบหน้า 3 มิติด้วยกล้องหน้า</string>
+    <string name="mode_dataset_desc">บันทึกเฟรมดิบและพิกัดไว้ประมวลผลภายหลัง</string>
+    <string name="export_model_desc">โมเดล 3 มิติพร้อมสี สำหรับส่งออก GLB / STL / PLY</string>
+    <string name="export_floorplan_desc">แปลนพื้น 2 มิติพร้อมระยะจริง</string>
+    <string name="export_pointcloud_desc">กลุ่มจุด 3 มิติความหนาแน่นสูง (PLY)</string>
 </resources>

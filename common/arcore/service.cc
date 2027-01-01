@@ -332,4 +332,24 @@ namespace oc {
     float ARCoreService::GetAiGamma() const {
         return google ? google->GetAiGamma() : 1.0f;
     }
+
+    int ARCoreService::GetTrackingQuality() const {
+        return google ? google->GetTrackingQuality() : 0;
+    }
+
+    int ARCoreService::GetTrackingState() const {
+        return google ? google->GetTrackingState() : 0;
+    }
+
+    float ARCoreService::GetDriftMm() const {
+        return google ? google->GetDriftMm() : 0.0f;
+    }
+
+    void ARCoreService::SetPoseRefinement(bool on) {
+        if (google) google->SetPoseRefinement(on);
+    }
+
+    bool ARCoreService::ConsumeCatastrophicJump() {
+        return google ? google->ConsumeCatastrophicJump() : false;
+    }
 }

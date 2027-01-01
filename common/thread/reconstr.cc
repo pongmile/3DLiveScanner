@@ -61,10 +61,15 @@ namespace oc {
             glm::mat4 screen2world = glm::inverse(g_reconstruction->frame_pose[SCREEN_CAMERA]);
             points3d.reserve(render.keypoints.size());
             for (cv::KeyPoint& p : render.keypoints) {
-                glm::vec4 depth = g_reconstruction->rendered_depth->GetColorRGBA(p.pt.x, p.pt.y);
+                const float sy = std::max(0.0f, std::min(h - 1.0f, h - 1.0f - p.pt.y));
+                glm::vec4 depth = g_reconstruction->rendered_depth->GetColorRGBA(p.pt.x, sy);
                 float x = 2.0f * p.pt.x / w - 1.0f;
                 float y = 2.0f * p.pt.y / h - 1.0f;
                 float z = (depth.r + depth.g + depth.b) / 255.0f * 2.0f;
+                if (z <= 0.001f) {
+                    points3d.emplace_back(0.0f);
+                    continue;
+                }
                 glm::vec4 v = screen2world * glm::vec4(x, y, z, 1.0f);
                 float absW = fabs(v.w);
                 points3d.emplace_back(absW > 1e-6f ? glm::vec3(v) / absW : glm::vec3(0.0f));
@@ -93,7 +98,7 @@ namespace oc {
             }
         }
 
-        if (matches.empty()) {
+        if (matches.size() < 6) {
             g_reconstruction->request_matrix.clear();
             g_reconstruction->Start(Reconstruction::RECONSTRUCTION);
             pthread_detach(g_reconstruction->threadId);
@@ -267,6 +272,15 @@ namespace oc {
                         }
                     }
                 }
+            }
+        }
+        // Small yaw/pitch angular perturbations to correct rotational drift.
+        const float rAngle = 0.01f * (request_distance / 0.015f);
+        if (rAngle > 0.0005f) {
+            for (int sign = -1; sign <= 1; sign += 2) {
+                const float a = static_cast<float>(sign) * rAngle;
+                request_matrix.push_back(glm::rotate(frame_viewmat, a, glm::vec3(0.0f, 1.0f, 0.0f)));
+                request_matrix.push_back(glm::rotate(frame_viewmat, a, glm::vec3(1.0f, 0.0f, 0.0f)));
             }
         }
     }

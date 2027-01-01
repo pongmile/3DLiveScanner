@@ -41,6 +41,14 @@ public class JNI
 
   public static native float getAiGamma();
 
+  public static native int getTrackingQuality();
+
+  public static native int getTrackingState();
+
+  public static native float getDriftMm();
+
+  public static native void setPoseRefinement(boolean on);
+
   public static native void setLowLightCamera(boolean on);
 
   public static native void setRenderMode(int mode);
@@ -172,6 +180,8 @@ public class JNI
       event = event.replace("MT_DEPTH", r.getString(R.string.event_depth));
       event = event.replace("MT_LOW_LIGHT", r.getString(R.string.event_low_light));
       event = event.replace("MT_BRIGHT_GLARE", r.getString(R.string.event_bright_glare));
+      event = event.replace("MT_TOO_FAST", r.getString(R.string.event_too_fast));
+      event = event.replace("MT_RELOCALIZING", r.getString(R.string.event_relocalizing));
       event = event.replace("MT_JUMP", r.getString(R.string.jump));
       event = event.replace("MT_LOST", r.getString(R.string.event_features) + "\n" + r.getString(R.string.move));
     } else {

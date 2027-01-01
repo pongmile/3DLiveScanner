@@ -119,4 +119,14 @@
     <string name="export_ply_desc">Standard for MeshLab, CloudCompare, and Open3D.</string>
     <string name="export_obj_zip_title">OBJ + MTL + Textures (ZIP)</string>
     <string name="export_obj_zip_desc">Full archive for classic 3D pipelines.</string>
+    <string name="pose_refine_title">Drift &amp; pose error correction</string>
+    <string name="pose_refine_summary">Multi-anchor drift smoothing and 6-DOF depth alignment to prevent double walls and misalignment.</string>
+    <string name="event_too_fast">Moving too fast — slow down for sharp detail.</string>
+    <string name="event_relocalizing">Stabilizing tracking — hold steady for a moment…</string>
+    <string name="mode_realtime_desc">Full 3D room &amp; object capture with live depth fusion</string>
+    <string name="mode_face_desc">Front-camera 3D portrait mesh scan</string>
+    <string name="mode_dataset_desc">Save raw frames &amp; poses for offline processing</string>
+    <string name="export_model_desc">Textured 3D mesh ready for Viewer &amp; GLB/STL/PLY export</string>
+    <string name="export_floorplan_desc">Measured 2D top-down room layout</string>
+    <string name="export_pointcloud_desc">Raw dense 3D point cloud (PLY)</string>
 </resources>
