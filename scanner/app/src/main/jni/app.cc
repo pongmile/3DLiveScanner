@@ -85,8 +85,14 @@ namespace oc {
         }
         depth_mode = ar->GetDepthModeCode();
         point_count = 0;
+        depth_accuracy_mm = -1.0f;
         ar->SetOffset(offset ? (float) fabs(res) : 0);
         ar->SetResolution((float)fabs(res));
+        {
+            std::lock_guard<std::mutex> lock(enhance_cfg_mutex_);
+            ar->ConfigureEnhancement(cfg_guided_, cfg_temporal_, cfg_ai_,
+                                     cfg_bilateral_radius_, cfg_max_depth_width_, cfg_max_depth_meters_);
+        }
         reconstruction.Setup(res, dmin, dmax, noise, holesFilling || ar->UsesSparsePoints(),
                              poseCorrection, distortion, clearing, dataset_path);
 
@@ -248,9 +254,37 @@ namespace oc {
                                 reconstruction.event_mutex_.unlock();
                             }
 
-                            reconstruction.frame_sparse = ar->UsesSparsePoints();
+            reconstruction.frame_sparse = ar->UsesSparsePoints();
                             if (reconstruction.t3dr_is_running_) {
+                                // Snapshot a compact RGB buffer for the async local AI depth worker.
+                                if (cfg_ai_.load(std::memory_order_relaxed) && captured->GetData() &&
+                                    captured->GetWidth() > 0 && captured->GetHeight() > 0) {
+                                    const int sw = captured->GetWidth();
+                                    const int sh = captured->GetHeight();
+                                    const int ds = std::max(1, sw / 320);
+                                    const int tw = std::max(1, sw / ds);
+                                    const int th = std::max(1, sh / ds);
+                                    const unsigned char* src = captured->GetData();
+                                    std::lock_guard<std::mutex> lock(ai_frame_mutex_);
+                                    ai_frame_rgba_.resize(static_cast<size_t>(tw) * static_cast<size_t>(th) * 4u);
+                                    ai_frame_w_ = tw;
+                                    ai_frame_h_ = th;
+                                    unsigned char* dst = ai_frame_rgba_.data();
+                                    for (int y = 0; y < th; ++y) {
+                                        const unsigned char* row = src + static_cast<size_t>(y * ds) * static_cast<size_t>(sw) * 4u;
+                                        for (int x = 0; x < tw; ++x) {
+                                            const unsigned char* px = row + static_cast<size_t>(x * ds) * 4u;
+                                            dst[0] = px[0];
+                                            dst[1] = px[1];
+                                            dst[2] = px[2];
+                                            dst[3] = 255;
+                                            dst += 4;
+                                        }
+                                    }
+                                }
+                                ar->SetGuideImage(captured);
                                 reconstruction.frame_points = ar->GetPointCloud(maxDiff);
+                                ar->SetGuideImage(nullptr);
 
                                 int scale = std::max(1, reconstruction.frame_image->GetWidth() / 360);
                                 if (reconstruction.request_image) {
@@ -369,6 +403,7 @@ namespace oc {
             }
             depth_mode = ar->GetDepthModeCode();
             point_count = ar->GetLastPointCount();
+            depth_accuracy_mm = ar->GetLastAccuracyMm();
             reconstruction.scene.renderer->camera.projection = ar->GetProjection();
         }
         if (facemode) {
@@ -547,6 +582,62 @@ namespace oc {
         ar_status = 0;
         depth_mode = 0;
         point_count = 0;
+        depth_accuracy_mm = -1.0f;
+        {
+            std::lock_guard<std::mutex> lock(ai_frame_mutex_);
+            ai_frame_rgba_.clear();
+            ai_frame_w_ = 0;
+            ai_frame_h_ = 0;
+        }
+    }
+
+    void App::ConfigureDepthEnhancement(bool guided, bool temporal, bool aiEnabled,
+                                        int bilateralRadius, int maxDepthWidth, float maxDepthMeters) {
+        {
+            std::lock_guard<std::mutex> lock(enhance_cfg_mutex_);
+            cfg_guided_ = guided;
+            cfg_temporal_ = temporal;
+            cfg_ai_ = aiEnabled;
+            cfg_bilateral_radius_ = std::max(1, std::min(2, bilateralRadius));
+            cfg_max_depth_width_ = std::max(240, maxDepthWidth);
+            cfg_max_depth_meters_ = std::max(0.5f, maxDepthMeters);
+        }
+        std::lock_guard<std::mutex> rlock(reconstruction.render_mutex_);
+        if (ar) {
+            ar->ConfigureEnhancement(guided, temporal, aiEnabled,
+                                     bilateralRadius, maxDepthWidth, maxDepthMeters);
+        }
+    }
+
+    bool App::GrabAiRgbFrame(int dstW, int dstH, unsigned char* outRgb) {
+        if (!outRgb || dstW <= 0 || dstH <= 0) return false;
+        std::lock_guard<std::mutex> lock(ai_frame_mutex_);
+        if (ai_frame_rgba_.empty() || ai_frame_w_ <= 0 || ai_frame_h_ <= 0) return false;
+        const unsigned char* src = ai_frame_rgba_.data();
+        const int sw = ai_frame_w_;
+        const int sh = ai_frame_h_;
+        for (int y = 0; y < dstH; ++y) {
+            const int sy = (y * sh) / dstH;
+            const unsigned char* srcRow = src + static_cast<size_t>(sy) * static_cast<size_t>(sw) * 4u;
+            unsigned char* dstRow = outRgb + static_cast<size_t>(y) * static_cast<size_t>(dstW) * 3u;
+            for (int x = 0; x < dstW; ++x) {
+                const int sx = (x * sw) / dstW;
+                const unsigned char* px = srcRow + static_cast<size_t>(sx) * 4u;
+                dstRow[x * 3 + 0] = px[0];
+                dstRow[x * 3 + 1] = px[1];
+                dstRow[x * 3 + 2] = px[2];
+            }
+        }
+        return true;
+    }
+
+    void App::SubmitAiDepth(const float* data, int width, int height,
+                            bool isInverseDepth, int backendCode, float inferenceMs) {
+        if (!data || width <= 0 || height <= 0) return;
+        std::lock_guard<std::mutex> lock(reconstruction.render_mutex_);
+        if (ar) {
+            ar->SubmitAiDepth(data, width, height, isInverseDepth, backendCode, inferenceMs);
+        }
     }
 
     void App::Extract(std::string path, int mode) {
@@ -735,7 +826,7 @@ namespace oc {
             if (!reconstruction.InitTexturing(input, true)) return;
             reconstruction.texturize.Process(input, false, false);
             reconstruction.texturize.SetEvent("POISSON");
-            Poisson().Process(input);
+            Poisson().Process(input, reconstruction.scan.Resolution());
             reconstruction.texturize.SetEvent("");
         }
 
@@ -1042,6 +1133,44 @@ Java_com_lvonasek_arcore3dscanner_main_JNI_getDepthMode(JNIEnv*, jclass) {
 JNIEXPORT jint JNICALL
 Java_com_lvonasek_arcore3dscanner_main_JNI_getPointCount(JNIEnv*, jclass) {
     return app.GetPointCount();
+}
+
+JNIEXPORT jfloat JNICALL
+Java_com_lvonasek_arcore3dscanner_main_JNI_getDepthAccuracyMm(JNIEnv*, jclass) {
+    return app.GetDepthAccuracyMm();
+}
+
+JNIEXPORT void JNICALL
+Java_com_lvonasek_arcore3dscanner_main_JNI_configureDepthEnhancement(
+        JNIEnv*, jclass, jboolean guided, jboolean temporal, jboolean aiEnabled,
+        jint bilateralRadius, jint maxDepthWidth, jfloat maxDepthMeters) {
+    app.ConfigureDepthEnhancement(guided, temporal, aiEnabled,
+                                  bilateralRadius, maxDepthWidth, maxDepthMeters);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_lvonasek_arcore3dscanner_main_JNI_grabAiRgbFrame(
+        JNIEnv* env, jclass, jint width, jint height, jbyteArray outRgb) {
+    if (!outRgb || width <= 0 || height <= 0) return JNI_FALSE;
+    const jsize needed = static_cast<jsize>(static_cast<int64_t>(width) * height * 3);
+    if (needed <= 0 || env->GetArrayLength(outRgb) < needed) return JNI_FALSE;
+    std::vector<unsigned char> buf(static_cast<size_t>(needed));
+    if (!app.GrabAiRgbFrame(width, height, buf.data())) return JNI_FALSE;
+    env->SetByteArrayRegion(outRgb, 0, needed, reinterpret_cast<const jbyte*>(buf.data()));
+    return JNI_TRUE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_lvonasek_arcore3dscanner_main_JNI_submitAiDepth(
+        JNIEnv* env, jclass, jfloatArray depth, jint width, jint height,
+        jboolean inverseDepth, jint backendCode, jfloat inferenceMs) {
+    if (!depth || width <= 0 || height <= 0) return;
+    const jsize needed = static_cast<jsize>(static_cast<int64_t>(width) * height);
+    if (needed <= 0 || env->GetArrayLength(depth) < needed) return;
+    jfloat* ptr = env->GetFloatArrayElements(depth, nullptr);
+    if (!ptr) return;
+    app.SubmitAiDepth(ptr, width, height, inverseDepth, backendCode, inferenceMs);
+    env->ReleaseFloatArrayElements(depth, ptr, JNI_ABORT);
 }
 
 JNIEXPORT void JNICALL

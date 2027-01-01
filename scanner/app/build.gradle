@@ -21,8 +21,8 @@ android {
         applicationId 'com.lvonasek.arcore3dscanner.modern'
         minSdk 24
         targetSdk 36
-        versionCode 302000
-        versionName '3.2.0'
+        versionCode 303000
+        versionName '3.3.0'
         // The in-app update button looks here for the releases made by .github/workflows/android.yml.
         buildConfigField 'String', 'RELEASES_URL', '"https://github.com/pongmile/3DLiveScanner/releases"'
         ndk { abiFilters 'arm64-v8a' }
@@ -67,6 +67,8 @@ dependencies {
     implementation files('src/main/libs/sdk-base-1.190.0.aar')
     implementation 'org.jcodec:jcodec:0.2.5'
     implementation 'org.jcodec:jcodec-android:0.2.5'
+    implementation 'com.google.ai.edge.litert:litert:2.5.0'
+    implementation 'com.google.ai.edge.litert:litert-gpu:2.5.0'
     testImplementation 'junit:junit:4.13.2'
 }
 

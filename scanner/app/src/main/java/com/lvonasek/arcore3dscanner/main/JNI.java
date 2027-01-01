@@ -35,6 +35,17 @@ public class JNI
 
   public static native int getPointCount();
 
+  public static native float getDepthAccuracyMm();
+
+  public static native void configureDepthEnhancement(boolean guided, boolean temporal,
+                                                      boolean aiEnabled, int bilateralRadius,
+                                                      int maxDepthWidth, float maxDepthMeters);
+
+  public static native boolean grabAiRgbFrame(int width, int height, byte[] outRgb);
+
+  public static native void submitAiDepth(float[] depth, int width, int height,
+                                          boolean inverseDepth, int backendCode, float inferenceMs);
+
   public static native void onDestroy();
 
   // Main render loop.

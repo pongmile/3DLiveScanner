@@ -6,8 +6,11 @@
 #include <unordered_map>
 #include <vector>
 
+#include "depth_ai_fusion.h"
 #include "depth_floor.h"
+#include "depth_guided.h"
 #include "depth_plane.h"
+#include "depth_temporal.h"
 #include "depth_types.h"
 
 namespace oc {
@@ -18,13 +21,36 @@ namespace oc {
         int minConfidence;
     };
 
+    struct DepthEnhanceOptions {
+        bool guidedFilter;
+        bool temporalFusion;
+        bool aiFusion;
+        int bilateralRadius;
+        float grazingCosMin;
+        float temporalDecay;
+        float temporalMaxWeight;
+        float maxDepthMeters;
+        int maxFlagshipWidth;
+
+        DepthEnhanceOptions()
+            : guidedFilter(false),
+              temporalFusion(false),
+              aiFusion(false),
+              bilateralRadius(1),
+              grazingCosMin(0.1736f),
+              temporalDecay(0.72f),
+              temporalMaxWeight(4.5f),
+              maxDepthMeters(4.5f),
+              maxFlagshipWidth(480) {}
+    };
+
     // Adaptive depth grid sampling step based on target reconstruction resolution.
-    // Preserves full flagship Depth API resolution (up to 480px wide) at Ultra/Fine detail,
+    // Preserves full flagship Depth API resolution (up to maxFlagshipWidth px wide) at Ultra/Fine detail,
     // 360px at Room detail, and 240px at Fast detail.
-    inline int ComputeDepthStep(int depthWidth, float resolution) {
+    inline int ComputeDepthStep(int depthWidth, float resolution, int maxFlagshipWidth = 480) {
         int maxWidth = 240;
         if (resolution > 0.0f && resolution <= 0.012f) {
-            maxWidth = 480;
+            maxWidth = std::max(240, maxFlagshipWidth);
         } else if (resolution > 0.0f && resolution <= 0.025f) {
             maxWidth = 360;
         }
@@ -52,16 +78,30 @@ namespace oc {
         }
     }
 
-    // O(W * H) depth extraction, optional glossy floor repair, flying-pixel rejection,
-    // 4-direction hole filling, noise filtering, and O(N) spatial-hash-grid wall validation.
-    inline void ExtractDepthPoints(const DepthPlane& raw,
-                                   const DepthPlane& scores,
-                                   const DepthPlane* smoothed,
-                                   const DepthRayBasis& basis,
-                                   const DepthFilterParams& params,
-                                   std::vector<Vec4>& outPoints,
-                                   const SupportPlane* floor = nullptr) {
+    // Enhanced LiDAR-grade hybrid depth extraction pipeline:
+    // 1. Grid populate (raw, confidence, optional smoothed)
+    // 2. Glossy floor repair
+    // 3. Optional local AI metric alignment & blank-wall/thin-object completion
+    // 4. Flying-pixel / silhouette spike outlier rejection
+    // 5. Optional RGB-guided joint bilateral denoising
+    // 6. Optional grazing-angle curtain rejection & calibrated point weights
+    // 7. Optional multi-frame pose-reprojected temporal depth fusion
+    // 8. 4-direction hole fill, smoothed noise clamp, and O(N) spatial-hash wall validation
+    inline void ExtractDepthPointsEnhanced(const DepthPlane& raw,
+                                           const DepthPlane& scores,
+                                           const DepthPlane* smoothed,
+                                           const DepthRayBasis& basis,
+                                           const DepthFilterParams& params,
+                                           const DepthEnhanceOptions& opts,
+                                           const RgbView* rgb,
+                                           const AiDepthView* ai,
+                                           TemporalDepthFuser* temporal,
+                                           double timestampSec,
+                                           std::vector<Vec4>& outPoints,
+                                           const SupportPlane* floor = nullptr,
+                                           DepthAccuracyStats* stats = nullptr) {
         outPoints.clear();
+        if (stats) *stats = DepthAccuracyStats();
         if (!raw.Valid(2) || !scores.Valid(1) || !scores.Matches(raw)) return;
 
         const bool hasSecondary =
@@ -69,7 +109,7 @@ namespace oc {
 
         const int depthWidth = raw.width;
         const int depthHeight = raw.height;
-        const int step = ComputeDepthStep(depthWidth, params.resolution);
+        const int step = ComputeDepthStep(depthWidth, params.resolution, opts.maxFlagshipWidth);
         const int gw = (depthWidth + step - 1) / step;
         const int gh = (depthHeight + step - 1) / step;
         if (gw <= 0 || gh <= 0) return;
@@ -79,6 +119,7 @@ namespace oc {
         const float spikeThreshold = std::max(0.08f, safeRes * 4.0f);
         const float maxError = std::max(0.015f, safeRes * 3.0f);
         const float minDepth = 0.05f + params.offset;
+        const bool needConf = (floor != nullptr) || opts.aiFusion || opts.guidedFilter;
 
         // Step A: Populate flat contiguous grid buffers for cache-friendly access.
         std::vector<float> rawDepth(total);
@@ -88,10 +129,11 @@ namespace oc {
         if (hasSecondary) {
             smoothDepth.resize(total);
         }
-        if (floor) {
+        if (needConf) {
             confidence.resize(total);
         }
 
+        int rawValidCount = 0;
         for (int gy = 0; gy < gh; ++gy) {
             const int y = gy * step;
             const size_t rowBase = static_cast<size_t>(gy) * static_cast<size_t>(gw);
@@ -103,8 +145,9 @@ namespace oc {
                 const uint8_t score = scores.Confidence(x, y);
                 if (static_cast<int>(score) > params.minConfidence && d > 0.0f) {
                     valid[idx] = 1;
+                    ++rawValidCount;
                 }
-                if (floor) {
+                if (needConf) {
                     confidence[idx] = score;
                 }
                 if (hasSecondary) {
@@ -112,6 +155,7 @@ namespace oc {
                 }
             }
         }
+        if (stats) stats->rawValidCount = rawValidCount;
 
         // Step A2: Replace unusable depth of a glossy floor before anything relies on it.
         std::vector<uint8_t> floorState;
@@ -120,10 +164,24 @@ namespace oc {
                              rawDepth, valid, floorState);
         }
 
+        // Step A3: Local AI metric scale-shift alignment & blank-wall/thin-object completion.
+        if (opts.aiFusion && ai != nullptr && ai->Valid()) {
+            const AiAlignmentResult aiRes = FuseAiDepth(
+                *ai, rawDepth, valid, confidence, floor ? &floorState : nullptr,
+                gw, gh, opts.maxDepthMeters, safeRes);
+            if (stats) {
+                stats->aiApplied = aiRes.valid;
+                stats->aiFilledCount = aiRes.filledCount;
+                stats->aiAlignRmseMm = aiRes.rmseMm;
+                stats->aiInlierRatio = aiRes.inlierRatio;
+            }
+        }
+
         // Step B: Flying-pixel / silhouette edge discontinuity outlier rejection.
         // Reject isolated high-confidence pixels that differ from ALL valid 4-neighbors
         // by more than spikeThreshold (only when >= 2 valid 4-neighbors exist).
         std::vector<uint8_t> rejected(total, 0);
+        int spikeRejected = 0;
         for (int gy = 0; gy < gh; ++gy) {
             const size_t rowBase = static_cast<size_t>(gy) * static_cast<size_t>(gw);
             for (int gx = 0; gx < gw; ++gx) {
@@ -153,11 +211,40 @@ namespace oc {
 
                 if (validNeighbors >= 2 && allDiffer) {
                     rejected[idx] = 1;
+                    ++spikeRejected;
                 }
             }
         }
         for (size_t i = 0; i < total; ++i) {
             if (rejected[i]) valid[i] = 0;
+        }
+        if (stats) stats->spikeRejectedCount = spikeRejected;
+
+        // Step B2: Optional RGB-guided joint bilateral denoising & grazing-angle curtain rejection.
+        std::vector<float> pointWeights;
+        if (opts.guidedFilter) {
+            std::vector<float> filteredDepth;
+            ApplyJointBilateralFilter(rawDepth, valid, confidence,
+                                      floor ? &floorState : nullptr, rgb,
+                                      gw, gh, opts.bilateralRadius, safeRes, filteredDepth);
+            rawDepth.swap(filteredDepth);
+
+            const int grazingRejected = RejectGrazingAndComputeWeights(
+                rawDepth, valid, confidence, floor ? &floorState : nullptr,
+                basis, gw, gh, step, safeRes, opts.grazingCosMin, pointWeights);
+            if (stats) stats->grazingRejectedCount = grazingRejected;
+        }
+
+        // Step B3: Optional multi-frame pose-reprojected temporal depth fusion.
+        if (opts.temporalFusion && temporal != nullptr) {
+            if (pointWeights.empty()) {
+                pointWeights.assign(total, 1.0f);
+            }
+            int temporalFused = 0;
+            temporal->Fuse(rawDepth, valid, pointWeights, floor ? &floorState : nullptr,
+                           basis, gw, gh, step, timestampSec,
+                           opts.temporalDecay, opts.temporalMaxWeight, temporalFused);
+            if (stats) stats->temporalFusedCount = temporalFused;
         }
 
         // Step C: O(gw * gh) 4-direction nearest valid anchor tables (only needed for secondary depth).
@@ -243,6 +330,7 @@ namespace oc {
             edgeMarked.assign(total, 0);
         }
 
+        const bool hasWeights = pointWeights.size() == total;
         for (int gy = 0; gy < gh; ++gy) {
             const int y = gy * step;
             const size_t rowBase = static_cast<size_t>(gy) * static_cast<size_t>(gw);
@@ -252,6 +340,7 @@ namespace oc {
 
                 const int x = gx * step;
                 float depth = rawDepth[idx];
+                float ptW = hasWeights ? std::max(0.35f, std::min(1.0f, pointWeights[idx])) : 1.0f;
 
                 if (!valid[idx]) {
                     if (!hasSecondary) continue;
@@ -289,6 +378,7 @@ namespace oc {
 
                     if (horizontal || vertical) {
                         depth = cz;
+                        ptW = hasWeights ? 0.6f : 1.0f;
                     } else {
                         refused.push_back(toPoint3(x, y, cz - params.offset));
 
@@ -312,7 +402,8 @@ namespace oc {
                         continue;
                     }
                 } else if (hasSecondary && depth > 0.0f &&
-                           !(floor && floorState[idx] == FLOOR_REPAIRED)) {
+                           !(floor && floorState[idx] == FLOOR_REPAIRED) &&
+                           !opts.guidedFilter && !opts.temporalFusion) {
                     const float filtered = smoothDepth[idx];
                     if (filtered > 0.0f && std::fabs(depth - filtered) < maxError) {
                         depth = filtered;
@@ -325,7 +416,7 @@ namespace oc {
                         maxY = p.y;
                         hasAnyPoint = true;
                     }
-                    outPoints.push_back({p.x, p.y, p.z, 1.0f});
+                    outPoints.push_back({p.x, p.y, p.z, ptW});
 
                     if (hasSecondary) {
                         const int dir = detail::AngleBucketDeg(p.y - basis.cam.y, p.x - basis.cam.x);
@@ -427,12 +518,26 @@ namespace oc {
                         const int64_t key = detail::PackDirY(dir, yBucket);
                         auto lit = distancesLocal.find(key);
                         if (lit == distancesLocal.end() || lit->second + maxError > dst) {
-                            outPoints.push_back({r.x, r.y, r.z, 1.0f});
+                            outPoints.push_back({r.x, r.y, r.z, hasWeights ? 0.55f : 1.0f});
                         }
                     }
                 }
             }
         }
+    }
+
+    // O(W * H) depth extraction, optional glossy floor repair, flying-pixel rejection,
+    // 4-direction hole filling, noise filtering, and O(N) spatial-hash-grid wall validation.
+    inline void ExtractDepthPoints(const DepthPlane& raw,
+                                   const DepthPlane& scores,
+                                   const DepthPlane* smoothed,
+                                   const DepthRayBasis& basis,
+                                   const DepthFilterParams& params,
+                                   std::vector<Vec4>& outPoints,
+                                   const SupportPlane* floor = nullptr) {
+        const DepthEnhanceOptions defaults;
+        ExtractDepthPointsEnhanced(raw, scores, smoothed, basis, params, defaults,
+                                   nullptr, nullptr, nullptr, 0.0, outPoints, floor, nullptr);
     }
 
 }

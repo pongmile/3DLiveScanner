@@ -136,6 +136,14 @@ public final class Indicators implements Runnable {
 
     private String getDepthModeLabel(int mode) {
         switch (mode) {
+            case 7:
+                return main.getString(R.string.depth_mode_ai_cpu);
+            case 6:
+                return main.getString(R.string.depth_mode_ai_gpu);
+            case 5:
+                return main.getString(R.string.depth_mode_ai_npu);
+            case 4:
+                return main.getString(R.string.depth_mode_enhanced);
             case 3:
                 return main.getString(R.string.depth_mode_tof);
             case 2:

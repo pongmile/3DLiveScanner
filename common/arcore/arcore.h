@@ -3,9 +3,14 @@
 
 #include <atomic>
 #include <map>
+#include <mutex>
+#include <vector>
 #include <jni.h>
 #include <arcore/camera.h>
+#include <arcore/depth_filter.h>
 #include <arcore/depth_floor.h>
+#include <arcore/depth_temporal.h>
+#include <arcore/depth_types.h>
 #include <data/image.h>
 #include <data/mesh.h>
 #include <gl/renderer.h>
@@ -85,6 +90,20 @@ namespace oc {
 
         void SetResolution(float res) { resolution = res; }
 
+        void SetGuideImage(Image* img) { guide_image_ = img; }
+
+        void ConfigureEnhancement(bool guided, bool temporal, bool ai,
+                                  int bilateralRadius, int maxDepthWidth, float maxDepthMeters);
+
+        void SubmitAiDepth(const float* data, int width, int height,
+                           bool isInverseDepth, int backendCode, float inferenceMs);
+
+        DepthAccuracyStats GetLastAccuracyStats() const;
+
+        float GetLastAccuracyMm() const {
+            return last_accuracy_mm_.load(std::memory_order_relaxed);
+        }
+
         Image* GetDepthMap(bool confidence, bool increasing, int s = 1);
 
     private:
@@ -140,9 +159,25 @@ namespace oc {
         ArDepthMode depth_mode_ = AR_DEPTH_MODE_DISABLED;
         std::atomic<int> depth_mode_code_{0};
         std::atomic<int> last_point_count_{0};
+        std::atomic<float> last_accuracy_mm_{-1.0f};
         int viewportWidth = 0;
         int viewportHeight = 0;
         int64_t lastDepthTimestamp = -1;
+
+        Image* guide_image_ = nullptr;
+        TemporalDepthFuser temporal_fuser_;
+        mutable std::mutex enhance_mutex_;
+        DepthEnhanceOptions enhance_opts_;
+        DepthAccuracyStats last_stats_;
+
+        mutable std::mutex ai_mutex_;
+        std::vector<float> ai_data_;
+        int ai_width_ = 0;
+        int ai_height_ = 0;
+        bool ai_inverse_ = true;
+        int ai_backend_ = 0;
+        float ai_inference_ms_ = 0.0f;
+        double ai_timestamp_sec_ = -10.0;
     };
 }
 

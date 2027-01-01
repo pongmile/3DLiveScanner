@@ -63,6 +63,24 @@
                             android:title="@string/floor" />
 
                         <CheckBoxPreference
+                            android:defaultValue="true"
+                            android:key="@string/pref_depth_enhance"
+                            android:summary="@string/depth_enhance_summary"
+                            android:title="@string/depth_enhance_title" />
+
+                        <ListPreference
+                            android:defaultValue="auto"
+                            android:entries="@array/ai_depth_names"
+                            android:entryValues="@array/ai_depth_values"
+                            android:key="@string/pref_ai_depth"
+                            android:summary="@string/ai_depth_summary"
+                            android:title="@string/ai_depth_title" />
+
+                        <Preference
+                            android:key="@string/pref_ai_model"
+                            android:title="@string/ai_model_title" />
+
+                        <CheckBoxPreference
                             android:defaultValue="false"
                             android:key="@string/pref_fullhd"
                             android:summary="@string/fullhd_summary"

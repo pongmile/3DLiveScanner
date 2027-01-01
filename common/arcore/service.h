@@ -104,6 +104,16 @@ namespace oc {
 
         void SetResolution(float res);
 
+        void SetGuideImage(Image* img) { if (google) google->SetGuideImage(img); }
+
+        void ConfigureEnhancement(bool guided, bool temporal, bool ai,
+                                  int bilateralRadius, int maxDepthWidth, float maxDepthMeters);
+
+        void SubmitAiDepth(const float* data, int width, int height,
+                           bool isInverseDepth, int backendCode, float inferenceMs);
+
+        float GetLastAccuracyMm() const;
+
     private:
         ARCore* google;
         AREngine* huawei;

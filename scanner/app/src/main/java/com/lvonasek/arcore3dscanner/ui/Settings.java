@@ -20,6 +20,8 @@ import androidx.core.view.WindowInsetsControllerCompat;
 
 import com.lvonasek.arcore3dscanner.BuildConfig;
 import com.lvonasek.arcore3dscanner.R;
+import com.lvonasek.arcore3dscanner.ai.AiModelManager;
+import com.lvonasek.arcore3dscanner.ai.DeviceProfile;
 
 public class Settings extends PreferenceActivity {
   private UpdateDialog updateDialog;
@@ -43,6 +45,27 @@ public class Settings extends PreferenceActivity {
       if (updateDialog == null || !updateDialog.isShowing()) updateDialog = new UpdateDialog(this);
       return true;
     });
+
+    Preference aiModel = findPreference(getString(R.string.pref_ai_model));
+    if (aiModel != null) {
+      updateAiModelSummary(aiModel);
+      aiModel.setOnPreferenceClickListener(preference -> {
+        AiModelDialog.show(this, () -> updateAiModelSummary(aiModel));
+        return true;
+      });
+    }
+  }
+
+  private void updateAiModelSummary(Preference aiModel) {
+    DeviceProfile profile = DeviceProfile.detect(this);
+    int installed = 0;
+    for (AiModelManager.ModelSpec spec : AiModelManager.getCatalog()) {
+      if (AiModelManager.isModelInstalled(this, spec.id)) {
+        installed++;
+      }
+    }
+    aiModel.setSummary(getString(R.string.ai_model_summary_chip,
+        profile.adaptive.hardwareSummary, installed));
   }
 
   @Override
@@ -73,6 +96,14 @@ public class Settings extends PreferenceActivity {
     Preference resolutionPref = findPreference(getString(R.string.pref_resolution));
     if (resolutionPref instanceof ListPreference) {
       keepUpdated((ListPreference) resolutionPref);
+    }
+    Preference aiDepthPref = findPreference(getString(R.string.pref_ai_depth));
+    if (aiDepthPref instanceof ListPreference) {
+      keepUpdated((ListPreference) aiDepthPref);
+    }
+    Preference aiModel = findPreference(getString(R.string.pref_ai_model));
+    if (aiModel != null) {
+      updateAiModelSummary(aiModel);
     }
 
     //visual updates

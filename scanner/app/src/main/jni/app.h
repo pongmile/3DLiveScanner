@@ -26,6 +26,12 @@ namespace oc {
         int GetARStatus() const { return ar_status; }
         int GetDepthMode() const { return depth_mode; }
         int GetPointCount() const { return point_count; }
+        float GetDepthAccuracyMm() const { return depth_accuracy_mm; }
+        void ConfigureDepthEnhancement(bool guided, bool temporal, bool aiEnabled,
+                                       int bilateralRadius, int maxDepthWidth, float maxDepthMeters);
+        bool GrabAiRgbFrame(int dstW, int dstH, unsigned char* outRgb);
+        void SubmitAiDepth(const float* data, int width, int height,
+                           bool isInverseDepth, int backendCode, float inferenceMs);
         void OnGlContextCreated();
         void OnSurfaceChanged(int width, int height, bool fullhd, int rotation);
         bool OnDrawFrame(bool facemode, float compassYaw, int viewmode, bool anchors, bool grid, bool smooth);
@@ -76,7 +82,19 @@ namespace oc {
         std::atomic<int> ar_status{0};
         std::atomic<int> depth_mode{0};
         std::atomic<int> point_count{0};
+        std::atomic<float> depth_accuracy_mm{-1.0f};
         std::atomic<bool> pause_requested{false};
+        std::mutex enhance_cfg_mutex_;
+        bool cfg_guided_ = true;
+        bool cfg_temporal_ = true;
+        std::atomic<bool> cfg_ai_{false};
+        int cfg_bilateral_radius_ = 1;
+        int cfg_max_depth_width_ = 480;
+        float cfg_max_depth_meters_ = 4.5f;
+        std::mutex ai_frame_mutex_;
+        std::vector<unsigned char> ai_frame_rgba_;
+        int ai_frame_w_ = 0;
+        int ai_frame_h_ = 0;
         SessionRecovery recovery;
         double depth_seen = 0;
         Reconstruction reconstruction;

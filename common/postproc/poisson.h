@@ -9,7 +9,7 @@ namespace oc {
 
     class Poisson {
     public:
-        void Process(std::string filename);
+        void Process(std::string filename, float resolution = 0.02f);
     };
 }
 #endif

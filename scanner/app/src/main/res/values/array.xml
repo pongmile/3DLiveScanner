@@ -40,4 +40,20 @@
         <item>4</item>
         <item>-1</item>
     </string-array>
+
+    <string-array name="ai_depth_values">
+        <item>auto</item>
+        <item>off</item>
+        <item>midas_v2_w8a8</item>
+        <item>depth_anything_v2</item>
+        <item>depth_anything_v3</item>
+    </string-array>
+
+    <string-array name="ai_depth_names">
+        <item>@string/ai_depth_auto</item>
+        <item>@string/ai_depth_off</item>
+        <item>@string/ai_depth_midas</item>
+        <item>@string/ai_depth_da2</item>
+        <item>@string/ai_depth_da3</item>
+    </string-array>
 </resources>

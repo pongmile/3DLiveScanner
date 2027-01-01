@@ -3,11 +3,17 @@
 #include <arcore/depth_filter.h>
 #include <arcore/depth_plane.h>
 #include <arcore/depth_mode.h>
+#include <chrono>
 #include <memory>
 #include "service.h"
 
 namespace oc {
     namespace {
+        double SteadySeconds() {
+            return std::chrono::duration<double>(
+                std::chrono::steady_clock::now().time_since_epoch()).count();
+        }
+
         int ComputeDepthModeCode(ArDepthMode mode, bool hasDepthSensor) {
             if (mode == AR_DEPTH_MODE_DISABLED) return 0;
             if (hasDepthSensor) return 3;
@@ -192,13 +198,25 @@ namespace oc {
         has_coordinate_system_ = false;
         lastDepthTimestamp = -1;
         depth_missing_ = false;
+        temporal_fuser_.Reset();
+        guide_image_ = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(ai_mutex_);
+            ai_data_.clear();
+            ai_width_ = 0;
+            ai_height_ = 0;
+            ai_backend_ = 0;
+            ai_timestamp_sec_ = -10.0;
+        }
         points.clear();
         last_point_count_.store(0, std::memory_order_relaxed);
+        last_accuracy_mm_.store(-1.0f, std::memory_order_relaxed);
     }
 
     void ARCore::OnPause() {
         if (resumed_) ArSession_pause(ar_session_);
         resumed_ = frame_ready_ = false;
+        temporal_fuser_.Reset();
     }
 
     bool ARCore::OnResume() {
@@ -741,10 +759,87 @@ namespace oc {
         return output;
     }
 
+    void ARCore::ConfigureEnhancement(bool guided, bool temporal, bool ai,
+                                      int bilateralRadius, int maxDepthWidth, float maxDepthMeters) {
+        std::lock_guard<std::mutex> lock(enhance_mutex_);
+        enhance_opts_.guidedFilter = guided;
+        enhance_opts_.temporalFusion = temporal;
+        enhance_opts_.aiFusion = ai;
+        enhance_opts_.bilateralRadius = std::max(1, std::min(2, bilateralRadius));
+        enhance_opts_.maxFlagshipWidth = std::max(240, maxDepthWidth);
+        enhance_opts_.maxDepthMeters = std::max(0.5f, maxDepthMeters);
+    }
+
+    void ARCore::SubmitAiDepth(const float* data, int width, int height,
+                               bool isInverseDepth, int backendCode, float inferenceMs) {
+        if (!data || width <= 0 || height <= 0) return;
+        const size_t count = static_cast<size_t>(width) * static_cast<size_t>(height);
+        if (count > 2048u * 2048u) return;
+        std::lock_guard<std::mutex> lock(ai_mutex_);
+        ai_data_.assign(data, data + count);
+        ai_width_ = width;
+        ai_height_ = height;
+        ai_inverse_ = isInverseDepth;
+        ai_backend_ = backendCode;
+        ai_inference_ms_ = inferenceMs;
+        ai_timestamp_sec_ = SteadySeconds();
+    }
+
+    DepthAccuracyStats ARCore::GetLastAccuracyStats() const {
+        std::lock_guard<std::mutex> lock(enhance_mutex_);
+        return last_stats_;
+    }
+
     void ARCore::UpdateFeaturePoints() {
         points.clear();
         if (!frame_ready_ || !UpdateAnchor()) return;
         has_coordinate_system_ = true;
+
+        DepthEnhanceOptions opts;
+        {
+            std::lock_guard<std::mutex> lock(enhance_mutex_);
+            opts = enhance_opts_;
+        }
+
+        const double nowSec = SteadySeconds();
+        std::vector<float> aiCopy;
+        AiDepthView aiView{nullptr, 0, 0, true, 0, 0.0f};
+        if (opts.aiFusion) {
+            std::lock_guard<std::mutex> lock(ai_mutex_);
+            if (!ai_data_.empty() && ai_width_ > 0 && ai_height_ > 0 &&
+                (nowSec - ai_timestamp_sec_) <= 0.45) {
+                aiCopy = ai_data_;
+                aiView.data = aiCopy.data();
+                aiView.width = ai_width_;
+                aiView.height = ai_height_;
+                aiView.isInverseDepth = ai_inverse_;
+                aiView.backendCode = ai_backend_;
+                aiView.inferenceMs = ai_inference_ms_;
+            }
+        }
+
+        auto makeBasis = [&](int dw, int dh) -> DepthRayBasis {
+            constexpr float uv[] = {0, 0, 1, 0, 0, 1};
+            float ndc[6] = {};
+            ArFrame_transformCoordinates2d(ar_session_, ar_frame_, AR_COORDINATES_2D_TEXTURE_NORMALIZED,
+                3, uv, AR_COORDINATES_2D_OPENGL_NORMALIZED_DEVICE_COORDINATES, ndc);
+            const glm::mat4 cameraToWorld = glm::inverse(view_mat);
+            const glm::mat4 clipToCamera = glm::inverse(projection_mat);
+            const glm::vec3 cam(cameraToWorld[3]);
+            auto ray = [&](int i) {
+                glm::vec4 v = clipToCamera * glm::vec4(ndc[i], ndc[i + 1], 0, 1);
+                return glm::mat3(cameraToWorld) * (glm::vec3(v) / -v.z);
+            };
+            const glm::vec3 origin = ray(0);
+            const glm::vec3 dx = (ray(2) - origin) / float(dw);
+            const glm::vec3 dy = (ray(4) - origin) / float(dh);
+            return DepthRayBasis{
+                {cam.x, cam.y, cam.z},
+                {origin.x, origin.y, origin.z},
+                {dx.x, dx.y, dx.z},
+                {dy.x, dy.y, dy.z}
+            };
+        };
 
         if (!HasDepth()) {
             ArPointCloud* cloud = nullptr;
@@ -754,13 +849,45 @@ namespace oc {
             ArPointCloud_getNumberOfPoints(ar_session_, cloud, &count);
             ArPointCloud_getData(ar_session_, cloud, &data);
             const glm::mat4 zero = glm::inverse(GetZeroTransform());
-            if (count > 0) points.reserve(static_cast<size_t>(count));
+            std::vector<Vec4> sparseVec;
+            if (count > 0) {
+                sparseVec.reserve(static_cast<size_t>(count));
+                points.reserve(static_cast<size_t>(count));
+            }
             for (int i = 0; i < count; ++i, data += 4) {
                 glm::vec4 p = zero * glm::vec4(data[0], data[1], data[2], 1.0f);
                 p.w = data[3];
+                sparseVec.push_back({p.x, p.y, p.z, p.w});
                 points.emplace_back(p);
             }
             ArPointCloud_release(cloud);
+
+            if (aiView.Valid() && sparseVec.size() >= 32) {
+                const int virtualW = 240;
+                const int virtualH = 180;
+                const DepthRayBasis basis = makeBasis(virtualW, virtualH);
+                const int step = ComputeDepthStep(virtualW, resolution, opts.maxFlagshipWidth);
+                std::vector<Vec4> dense;
+                const AiAlignmentResult res = AlignAiToSparsePoints(
+                    aiView, sparseVec, basis, virtualW, virtualH, step, opts.maxDepthMeters, dense);
+                if (res.valid && !dense.empty()) {
+                    points.clear();
+                    points.reserve(dense.size());
+                    for (const Vec4& pt : dense) {
+                        points.emplace_back(pt.x, pt.y, pt.z, pt.w);
+                    }
+                    depth_mode_code_.store(aiView.backendCode >= 5 && aiView.backendCode <= 7
+                                               ? aiView.backendCode : 7,
+                                           std::memory_order_relaxed);
+                    last_accuracy_mm_.store(res.rmseMm, std::memory_order_relaxed);
+                } else {
+                    depth_mode_code_.store(0, std::memory_order_relaxed);
+                    last_accuracy_mm_.store(-1.0f, std::memory_order_relaxed);
+                }
+            } else {
+                depth_mode_code_.store(0, std::memory_order_relaxed);
+                last_accuracy_mm_.store(-1.0f, std::memory_order_relaxed);
+            }
             last_point_count_.store(static_cast<int>(points.size()), std::memory_order_relaxed);
             return;
         }
@@ -780,31 +907,9 @@ namespace oc {
         const bool hasSecondary = secondary && smoothed.Matches(raw);
         lastDepthTimestamp = timestamp;
 
-        // Depth is axial distance. Interpolate texture-space rays at unit camera Z,
-        // accounting for ARCore's display rotation and crop before scaling by depth.
-        constexpr float uv[] = {0, 0, 1, 0, 0, 1};
-        float ndc[6] = {};
-        ArFrame_transformCoordinates2d(ar_session_, ar_frame_, AR_COORDINATES_2D_TEXTURE_NORMALIZED,
-            3, uv, AR_COORDINATES_2D_OPENGL_NORMALIZED_DEVICE_COORDINATES, ndc);
-        const glm::mat4 cameraToWorld = glm::inverse(view_mat);
-        const glm::mat4 clipToCamera = glm::inverse(projection_mat);
-        const glm::vec3 cam(cameraToWorld[3]);
-        auto ray = [&](int i) {
-            glm::vec4 v = clipToCamera * glm::vec4(ndc[i], ndc[i + 1], 0, 1);
-            return glm::mat3(cameraToWorld) * (glm::vec3(v) / -v.z);
-        };
         const int depthWidth = raw.width;
         const int depthHeight = raw.height;
-        const glm::vec3 origin = ray(0);
-        const glm::vec3 dx = (ray(2) - origin) / float(depthWidth);
-        const glm::vec3 dy = (ray(4) - origin) / float(depthHeight);
-
-        const DepthRayBasis basis{
-            {cam.x, cam.y, cam.z},
-            {origin.x, origin.y, origin.z},
-            {dx.x, dx.y, dx.z},
-            {dy.x, dy.y, dy.z}
-        };
+        const DepthRayBasis basis = makeBasis(depthWidth, depthHeight);
         const DepthFilterParams params{
             resolution,
             offset,
@@ -818,12 +923,44 @@ namespace oc {
             floor = SelectSupportPlane(planes, basis, depthWidth, depthHeight);
         }
 
+        RgbView rgbView{nullptr, 0, 0, 0};
+        if (guide_image_ && guide_image_->GetData() &&
+            guide_image_->GetWidth() > 0 && guide_image_->GetHeight() > 0) {
+            rgbView.rgba = guide_image_->GetData();
+            rgbView.width = guide_image_->GetWidth();
+            rgbView.height = guide_image_->GetHeight();
+            rgbView.rowStride = guide_image_->GetWidth() * 4;
+        }
+
         std::vector<Vec4> extracted;
-        ExtractDepthPoints(raw, scores, hasSecondary ? &smoothed : nullptr, basis, params, extracted,
-                           floor >= 0 ? &planes[static_cast<size_t>(floor)] : nullptr);
-        const int step = ComputeDepthStep(depthWidth, resolution);
+        DepthAccuracyStats frameStats;
+        ExtractDepthPointsEnhanced(raw, scores, hasSecondary ? &smoothed : nullptr, basis, params,
+                                   opts, rgbView.Valid() ? &rgbView : nullptr,
+                                   aiView.Valid() ? &aiView : nullptr,
+                                   opts.temporalFusion ? &temporal_fuser_ : nullptr,
+                                   nowSec, extracted,
+                                   floor >= 0 ? &planes[static_cast<size_t>(floor)] : nullptr,
+                                   &frameStats);
+        const int step = ComputeDepthStep(depthWidth, resolution, opts.maxFlagshipWidth);
         depth_missing_ = extracted.size() * 8 < static_cast<size_t>(depthWidth / step) *
                                                 static_cast<size_t>(depthHeight / step);
+
+        {
+            std::lock_guard<std::mutex> lock(enhance_mutex_);
+            last_stats_ = frameStats;
+        }
+        if (frameStats.aiApplied) {
+            const int code = (aiView.backendCode >= 5 && aiView.backendCode <= 7) ? aiView.backendCode : 7;
+            depth_mode_code_.store(code, std::memory_order_relaxed);
+            last_accuracy_mm_.store(frameStats.aiAlignRmseMm, std::memory_order_relaxed);
+        } else if (opts.guidedFilter || opts.temporalFusion) {
+            depth_mode_code_.store(has_depth_sensor ? 3 : 4, std::memory_order_relaxed);
+            last_accuracy_mm_.store(-1.0f, std::memory_order_relaxed);
+        } else {
+            depth_mode_code_.store(ComputeDepthModeCode(depth_mode_, has_depth_sensor),
+                                   std::memory_order_relaxed);
+            last_accuracy_mm_.store(-1.0f, std::memory_order_relaxed);
+        }
 
         points.reserve(extracted.size());
         for (const Vec4& pt : extracted) {

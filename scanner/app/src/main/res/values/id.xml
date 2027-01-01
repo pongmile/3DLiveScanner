@@ -22,4 +22,7 @@
     <string name="pref_subset" translatable="false">pref_subset</string>
     <string name="pref_textures" translatable="false">pref_textures</string>
     <string name="pref_update" translatable="false">pref_update</string>
+    <string name="pref_depth_enhance" translatable="false">pref_depth_enhance</string>
+    <string name="pref_ai_depth" translatable="false">pref_ai_depth</string>
+    <string name="pref_ai_model" translatable="false">pref_ai_model</string>
 </resources>

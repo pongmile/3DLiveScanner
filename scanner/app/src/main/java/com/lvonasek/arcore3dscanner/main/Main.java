@@ -31,6 +31,9 @@ import androidx.core.content.FileProvider;
 
 
 import com.lvonasek.arcore3dscanner.R;
+import com.lvonasek.arcore3dscanner.ai.AiModelManager;
+import com.lvonasek.arcore3dscanner.ai.DeviceProfile;
+import com.lvonasek.arcore3dscanner.ai.LocalDepthEngine;
 import com.lvonasek.arcore3dscanner.sketchfab.OAuth;
 import com.lvonasek.arcore3dscanner.ui.AbstractActivity;
 import com.lvonasek.arcore3dscanner.ui.CommonDialogs;
@@ -84,6 +87,7 @@ public class Main extends AbstractActivity implements View.OnClickListener,
   private Editor mEditor;
   private Indicators mIndicators;
   private CameraControl mCameraControl;
+  private final LocalDepthEngine mLocalDepthEngine = new LocalDepthEngine();
 
   // AR Service connection.
   boolean mInitialised = false;
@@ -155,6 +159,12 @@ public class Main extends AbstractActivity implements View.OnClickListener,
     boolean analy = pref.getBoolean(getString(R.string.pref_subset), false);
     boolean clear = pref.getBoolean(getString(R.string.pref_clear), true);
     boolean floor = pref.getBoolean(getString(R.string.pref_floor), true) && !isFaceModeOn(this) && !texturize;
+    boolean enhance = pref.getBoolean(getString(R.string.pref_depth_enhance), true) && !isFaceModeOn(this) && !texturize;
+    String aiDepthPref = pref.getString(getString(R.string.pref_ai_depth), AiModelManager.PREF_MODE_AUTO);
+    DeviceProfile profile = DeviceProfile.detect(this);
+    AiModelManager.ModelSpec activeAiModel = (!isFaceModeOn(this) && !texturize)
+        ? AiModelManager.resolveActiveModel(this, aiDepthPref, profile) : null;
+    boolean aiActive = activeAiModel != null;
     boolean disto = false;
     boolean poses = pref.getBoolean(getString(R.string.pref_slow), false);
     boolean offst = pref.getBoolean(getString(R.string.pref_offset), true) && !poses;
@@ -200,12 +210,21 @@ public class Main extends AbstractActivity implements View.OnClickListener,
     String t = mToPostprocess != null ? mToPostprocess : getTempPath().getAbsolutePath();
     JNI.motionTrackingMessages = !isFaceModeOn(this);
     JNI.setTextureParams(decimation, texture_res, texture_max);
+    JNI.configureDepthEnhancement(enhance, enhance, aiActive,
+        profile.adaptive.bilateralRadius, profile.adaptive.maxDepthWidth,
+        (float) Math.max(1.0, Math.min(8.0, dmax)));
     if (!JNI.onARServiceConnected(this, res, dmin, dmax, noise, holes, poses, disto, offst,
                               flash, mode, clear, floor, t.getBytes())) {
       int status = JNI.getARStatus();
       Log.e(TAG, "Session setup failed: " + status);
       showFailure(status == 0 ? R.string.scan_failed : R.string.scan_unavailable);
       return;
+    }
+    if (aiActive && m3drRunning) {
+      File modelFile = AiModelManager.getModelFile(this, activeAiModel.id);
+      mLocalDepthEngine.start(this, profile, activeAiModel, modelFile);
+    } else {
+      mLocalDepthEngine.stop();
     }
     JNI.onToggleButtonClicked(m3drRunning);
     mCameraControl.updateView();
@@ -563,6 +582,7 @@ public class Main extends AbstractActivity implements View.OnClickListener,
 
   @Override
   protected void onPause() {
+    mLocalDepthEngine.stop();
     mGLView.setPaused(true);
     if (mGPS != null) mGPS.stop();
     if (mARBinded && !processing && !failed) {
@@ -574,6 +594,7 @@ public class Main extends AbstractActivity implements View.OnClickListener,
 
   @Override
   protected void onDestroy() {
+    mLocalDepthEngine.stop();
     mGLView.stop();
     if (mARBinded && !processing) JNI.onDestroy();
     super.onDestroy();

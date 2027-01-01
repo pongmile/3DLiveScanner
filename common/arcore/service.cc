@@ -304,4 +304,22 @@ namespace oc {
     int ARCoreService::GetLastPointCount() const {
         return google ? google->GetLastPointCount() : 0;
     }
+
+    void ARCoreService::ConfigureEnhancement(bool guided, bool temporal, bool ai,
+                                             int bilateralRadius, int maxDepthWidth, float maxDepthMeters) {
+        if (google) {
+            google->ConfigureEnhancement(guided, temporal, ai, bilateralRadius, maxDepthWidth, maxDepthMeters);
+        }
+    }
+
+    void ARCoreService::SubmitAiDepth(const float* data, int width, int height,
+                                      bool isInverseDepth, int backendCode, float inferenceMs) {
+        if (google) {
+            google->SubmitAiDepth(data, width, height, isInverseDepth, backendCode, inferenceMs);
+        }
+    }
+
+    float ARCoreService::GetLastAccuracyMm() const {
+        return google ? google->GetLastAccuracyMm() : -1.0f;
+    }
 }

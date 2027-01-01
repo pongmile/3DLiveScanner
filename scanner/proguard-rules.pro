@@ -12,3 +12,6 @@
 -dontwarn libcore.io.Memory
 -keep class com.lvonasek.arcore3dscanner.main.JNI** { *; }
 -keep class com.lvonasek.arcore3dscanner.sketchfab.Retrofit$Options { *; }
+-keep class com.google.ai.edge.litert.** { *; }
+-keep class org.tensorflow.lite.** { *; }
+-dontwarn kotlin.**
